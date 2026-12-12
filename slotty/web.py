@@ -10,9 +10,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from slotty.calcom import CalClient
-from slotty.chat import ChatEvent, ChatTurn, run_turn
+from slotty.chat import ChatTurn, run_turn
 from slotty.config import get_settings
 from slotty.db import ChatMessage, ConversationRepository, PostgresSessionStore, create_pool
+from slotty.ui import ChatEvent
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -20,6 +21,8 @@ STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 class ConversationHistory(BaseModel):
     messages: list[ChatMessage]
     open_action_id: UUID | None
+    open_offer_id: UUID | None
+    open_undo_id: UUID | None
     timezone: str
 
 
@@ -58,9 +61,12 @@ async def chat(turn: ChatTurn, request: Request) -> AsyncIterator[ChatEvent]:
 async def conversation(conversation_id: UUID, request: Request) -> ConversationHistory:
     repo: ConversationRepository = request.app.state.repo
     open_action = await repo.open_action(conversation_id)
+    state = await repo.state(conversation_id)
     return ConversationHistory(
         messages=await repo.messages(conversation_id),
         open_action_id=open_action.id if open_action else None,
+        open_offer_id=state.offer.id if state.offer else None,
+        open_undo_id=state.undo.id if state.undo else None,
         timezone=get_settings().user_timezone,
     )
 

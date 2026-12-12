@@ -33,6 +33,10 @@ def format_clock(moment: datetime) -> str:
     return moment.strftime("%-I:%M %p")
 
 
+def format_clock_short(moment: time) -> str:
+    return datetime.combine(date(2000, 1, 1), moment).strftime("%-I %p" if moment.minute == 0 else "%-I:%M %p")
+
+
 def format_moment(moment: datetime, timezone: ZoneInfo) -> str:
     local = moment.astimezone(timezone)
     return f"{local:%a, %b %-d}, {format_clock(local)} {local:%Z}"
@@ -60,4 +64,15 @@ def calendar_context(now: datetime, timezone: ZoneInfo, days: int = 14) -> str:
         day = local_now.date() + timedelta(days=offset)
         label = "today" if offset == 0 else "tomorrow" if offset == 1 else ""
         lines.append(f"- {day:%A} {day.isoformat()} {label}".rstrip())
+    today = local_now.date()
+    next_monday = today + timedelta(days=7 - today.weekday())
+    next_week = [next_monday + timedelta(days=offset) for offset in range(7)]
+    lines.append("Date phrases:")
+    lines.append(f"- “this week” = {today.isoformat()} to {(next_monday - timedelta(days=1)).isoformat()}")
+    lines.append(f"- “next week” = {next_week[0].isoformat()} to {next_week[4].isoformat()} (Monday–Friday)")
+    lines.append(
+        "- “next <weekday>” means that weekday in next week: "
+        + ", ".join(f"next {day:%A} = {day.isoformat()}" for day in next_week)
+    )
+    lines.append("- A bare or “this” weekday means the next one on or after today.")
     return "\n".join(lines)

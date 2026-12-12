@@ -3,18 +3,20 @@ from typing import Any
 
 import pytest
 
-from slotty.actions import BookAction, CancelAction, Proposal, RescheduleAction
+from slotty.actions import BookAction, CancelAction, RescheduleAction
 from slotty.calcom import CalClient
 from slotty.clock import to_utc_iso
-from slotty.tools import TOOL_NAMES, build_tools
+from slotty.state import ConversationState, Preferences
+from slotty.tools import TOOL_NAMES, TurnContext, build_tools
 from tests.conftest import NOW, TIMEZONE
 from tests.fake_cal import FakeCal
 
 
 class Tools:
     def __init__(self, cal: CalClient) -> None:
-        self.proposals: list[Proposal] = []
-        self.by_name = {tool.name: tool for tool in build_tools(cal, TIMEZONE, 1001, NOW, self.proposals)}
+        self.context = TurnContext(cal, TIMEZONE, 1001, NOW, ConversationState(), Preferences())
+        self.proposals = self.context.proposals
+        self.by_name = {tool.name: tool for tool in build_tools(self.context)}
 
     async def call(self, name: str, **args: Any) -> tuple[str, bool]:
         result = await self.by_name[name].handler(args)
@@ -51,28 +53,44 @@ async def test_propose_booking_uses_requested_event_type_length(tools: Tools) ->
     assert tools.proposals[0].summary.endswith("on Thu, Dec 17, 9:00–10:00 AM PST?")
 
 
-async def test_taken_time_offers_three_nearest_open_slots(tools: Tools, fake_cal: FakeCal) -> None:
+def offered_times(tools: Tools) -> list[str]:
+    [block] = tools.context.blocks
+    assert block.offer is not None
+    return [slot.start.astimezone(TIMEZONE).strftime("%a %H:%M") for slot in block.offer.slots]
+
+
+async def test_taken_time_shows_the_next_three_open_times_as_buttons(tools: Tools, fake_cal: FakeCal) -> None:
     fake_cal.add_booking("Demo with Sam", NOW.replace(day=17, hour=14), 60, "Sam", "sam@x.com")
     text, is_error = await tools.call(
         "propose_booking", start="2026-12-17T14:00", attendee_name="Dana", attendee_email="d@x.com"
     )
     assert not is_error
     assert tools.proposals == []
-    assert "Thu, Dec 17, 2:00 PM PST is not available" in text
-    assert "(start=2026-12-17T13:00)" in text
-    assert "(start=2026-12-17T13:30)" in text
-    assert "(start=2026-12-17T15:00)" in text
-    assert text.count("(start=") == 3
+    assert text.startswith("Thu, Dec 17, 2:00 PM PST is not available, so nothing was proposed.")
+    assert offered_times(tools) == ["Thu 15:00", "Fri 14:00", "Mon 14:00"]
+    [block] = tools.context.blocks
+    assert block.offer is not None
+    assert block.offer.note == "Thu, Dec 17, 2:00 PM PST is taken. Next open times:"
+    assert block.offer.defaults is None
+    assert fake_cal.writes() == []
 
 
-async def test_weekend_request_offers_the_closest_friday_slots(tools: Tools) -> None:
-    text, _ = await tools.call("propose_booking", start="2026-12-19T10:00", attendee_name="D", attendee_email="d@x.com")
+async def test_weekend_request_shows_the_next_weekday_times(tools: Tools) -> None:
+    await tools.call("propose_booking", start="2026-12-19T10:00", attendee_name="D", attendee_email="d@x.com")
     assert tools.proposals == []
-    assert [line.split("(start=")[1] for line in text.splitlines()[1:]] == [
-        "2026-12-18T15:30)",
-        "2026-12-18T16:00)",
-        "2026-12-18T16:30)",
-    ]
+    assert offered_times(tools) == ["Mon 10:00", "Tue 10:00", "Wed 10:00"]
+
+
+async def test_taken_reschedule_offers_new_times_for_the_same_booking(tools: Tools, fake_cal: FakeCal) -> None:
+    uid = fake_cal.add_booking("Sync with Priya", NOW.replace(hour=15), 30, "Priya Shah", "priya@x.com")
+    fake_cal.add_booking("Board prep", NOW.replace(day=16, hour=11), 30, "Maya Ito", "maya@x.com")
+    await tools.call("propose_reschedule", booking_uid=uid, new_start="2026-12-16T11:00")
+    assert tools.proposals == []
+    [block] = tools.context.blocks
+    assert block.offer is not None
+    assert block.offer.heading == "New time for “Sync with Priya” · Wed, Dec 16 – Tue, Dec 22"
+    assert offered_times(tools)[0] == "Wed 11:30"
+    assert all(call.params.get("bookingUidToReschedule") == uid for call in fake_cal.calls if call.path == "/slots")
 
 
 async def test_past_time_is_rejected(tools: Tools) -> None:
@@ -107,22 +125,6 @@ async def test_list_bookings_for_one_day(tools: Tools, fake_cal: FakeCal) -> Non
     assert text.endswith("none.")
     assert fake_cal.calls[0].params["afterStart"] == "2026-12-16T08:00:00Z"
     assert fake_cal.calls[0].params["beforeEnd"] == "2026-12-17T08:00:00Z"
-
-
-async def test_find_available_slots_clips_to_now_and_window(tools: Tools, fake_cal: FakeCal) -> None:
-    text, _ = await tools.call("find_available_slots", start="2026-12-15", end="2026-12-15T12:00")
-    assert "Tue, Dec 15 (2026-12-15): 10:00 AM, 10:30 AM, 11:00 AM, 11:30 AM" in text
-    assert fake_cal.calls[0].params["start"] == "2026-12-15T18:00:00Z"
-
-
-async def test_find_slots_for_reschedule_uses_the_booking_event_type(tools: Tools, fake_cal: FakeCal) -> None:
-    uid = fake_cal.add_booking("Deep dive", NOW.replace(hour=15), 60, "Sam", "sam@x.com", event_type_id=1003)
-    await tools.call(
-        "find_available_slots", start="2026-12-15T15:00", end="2026-12-15T17:00", booking_uid_to_reschedule=uid
-    )
-    slots_call = fake_cal.calls[-1]
-    assert slots_call.params["eventTypeId"] == "1003"
-    assert slots_call.params["bookingUidToReschedule"] == uid
 
 
 async def test_propose_reschedule_frees_the_original_slot(tools: Tools, fake_cal: FakeCal) -> None:

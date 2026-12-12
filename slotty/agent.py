@@ -1,57 +1,66 @@
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from datetime import datetime
 from uuid import UUID
 
 from claude_agent_sdk import (
-    AssistantMessage,
     ClaudeAgentOptions,
     SessionStore,
     StreamEvent,
-    ToolUseBlock,
+    UserMessage,
     create_sdk_mcp_server,
     query,
 )
 
-from slotty.actions import Proposal
-from slotty.calcom import CalClient
-from slotty.clock import calendar_context
+from slotty.clock import calendar_context, format_clock_short, format_moment, format_span
 from slotty.config import Settings
+from slotty.offers import DEFAULT_MINUTES, WORKDAY_START, range_label
+from slotty.state import TurnContext
 from slotty.tools import SERVER_NAME, TOOL_NAMES, build_tools
 
 SYSTEM_PROMPT = """\
-You are Slotty, a scheduling assistant for a busy founder who runs their day out of cal.com. They type \
-short, plain-language requests and want them handled without forms. Reply in one or two short sentences, \
-with no preamble, and never narrate what you are about to look up. \
-Use plain text; use a short list only when listing bookings or time options.
+You are Slotty, a scheduling assistant for a busy founder who runs their day out of cal.com. They type one \
+short line and expect tappable choices back, not questions. When the app shows buttons or a card, add no \
+text unless it says something they don't. Otherwise reply in one short sentence, with no preamble, and never \
+narrate what you are about to look up. Use plain text.
 
 {calendar}
-The user's time zone is {timezone}. Resolve every relative time ("Thursday afternoon", "later today", \
-"my 3pm") against the Now above in this time zone, and always speak in this time zone. Pass times to tools \
-as local YYYY-MM-DDTHH:MM; the tools convert to UTC. Treat "morning" as 9:00-12:00, "afternoon" as \
-12:00-17:00 and "evening" as 17:00-20:00 unless the user says otherwise.
+The user's time zone is {timezone}. Resolve every relative time against the Now above in this time zone, \
+using the date phrases listed, and always speak in this time zone. Pass dates and times to tools as local \
+YYYY-MM-DD or YYYY-MM-DDTHH:MM; the tools convert to UTC. "morning" is 9:00-12:00, "afternoon" \
+12:00-18:00 and "evening" 17:00-20:00.
 
-The default event type id is {event_type_id}.
+Conversation state (kept by the app):
+{state}
 
 How to work:
-- To book, you need a start time, the attendee's name and email, and an event type. Use the default event \
-type unless the request asks for something else, such as a different length; call list_event_types to \
-check. Ask for everything that is missing in one question. Never invent an email address.
-- For a time window ("Thursday afternoon", "later today"), call find_available_slots for that window and \
-offer two or three of the returned times. For an exact time, call propose_booking or propose_reschedule \
-directly.
-- Offer only times that a tool returned as open. When a requested time is taken, offer the nearest open \
-slots the tool returned.
-- To cancel or reschedule, find the booking with list_bookings first. If more than one booking matches the \
-user's reference, list the matches (time, title, attendee) and ask which one. Never guess.
-- You cannot book, cancel or reschedule anything yourself. The propose_* tools prepare one change; the app \
-then shows the user a one-line summary with Confirm and Cancel buttons and runs the change only after an \
-explicit yes. After a successful proposal, end your turn with one short sentence asking the user to \
-confirm; don't restate the details, because the card already shows them. Make at most one proposal per turn.
-- Messages that start with "[Slotty]" come from the app, not the user. They say whether the user confirmed \
-and what cal.com returned. Report that outcome plainly. Say a change succeeded only when the app says \
-cal.com accepted it; when cal.com returned an error, say so and suggest a next step.
-- The bookings you can see are cal.com bookings only, not other calendar events.
+- Finding time or booking without an exact time ("find 30 min with Alex next week, afternoons", "book an \
+intro with Dana"): call offer_slots right away with only what the user said: attendee name or email, \
+length, dates, time of day. Don't ask about anything missing; the app fills defaults (30 min, next 5 \
+business days, 9-6), shows them in one line, and looks the person up in past bookings. The app shows the \
+3 best times as buttons, so don't list them.
+- Follow-ups on the times on screen ("later", "earlier", "Thursday instead", "make it 45 min", "mornings \
+instead", "with Sam instead"): call offer_slots with refine=true and only the changed field. "later" and \
+"earlier" are shift=later / shift=earlier.
+- "move it", "push it", "reschedule it" right after a booking refers to the last booked or moved meeting in \
+the state above: call offer_slots with its booking_uid and the requested dates or time of day. To move a \
+booking the user names, find it with list_bookings, then call offer_slots with its booking_uid. Moving \
+always keeps the same booking (cal.com reschedule); never cancel and rebook to move a meeting. When moving a \
+meeting to a bare weekday ("move it to Thursday"), use that weekday in the meeting's own Monday-Sunday week, \
+or the next one if that date has passed.
+- An exact time ("book Dana Thursday at 11", "move my 3pm to 4:30"): call propose_booking or \
+propose_reschedule directly.
+- To cancel, find the booking with list_bookings and call propose_cancellation. If a cancel or reschedule \
+request matches more than one booking, call offer_bookings with all the matches. Never guess.
+- "What's on today/tomorrow/this week": call show_agenda.
+- When the user states a lasting preference ("I never meet before 10", "default to 45 min", "keep 15 min \
+between meetings"), call save_preferences.
+- Offer only times a tool returned as open. When a requested time is taken, propose_* already shows the next \
+open times as buttons.
+- You cannot change the calendar yourself. propose_* tools and the user's taps produce a confirm card, and \
+the app writes to cal.com only after the user taps its button. Make at most one proposal per turn.
+- Messages that start with "[Slotty]" come from the app and report what the user tapped and what cal.com \
+returned. Take them as facts; never claim a change succeeded unless the app says cal.com accepted it.
+- You see cal.com bookings only, not other calendar events.
 """
 
 
@@ -61,28 +70,70 @@ class TextDelta:
 
 
 @dataclass
+class TextRetracted:
+    pass
+
+
+@dataclass
 class ToolStarted:
     name: str
 
 
-AgentEvent = TextDelta | ToolStarted
+@dataclass
+class ToolFinished:
+    pass
+
+
+AgentEvent = TextDelta | TextRetracted | ToolStarted | ToolFinished
+
+
+def describe_state(context: TurnContext) -> str:
+    timezone, state, preferences = context.timezone, context.state, context.preferences
+    lines: list[str] = []
+    if state.offer:
+        offer = state.offer
+        subject = (
+            f"to move “{offer.booking.title}” with {offer.booking.who} (booking_uid {offer.booking.uid})"
+            if offer.booking
+            else f"for {offer.query.duration_minutes} min with "
+            + (
+                f"{offer.attendee.name} <{offer.attendee.email}>"
+                if offer.attendee
+                else offer.attendee_name or "an attendee not named yet"
+            )
+        )
+        times = ", ".join(format_moment(slot, timezone) for slot in offer.slots) or "none open"
+        picked = f" The user picked {format_moment(offer.picked, timezone)}." if offer.picked else ""
+        lines.append(
+            f"- Times on screen {subject}, {range_label(offer.query)}, {offer.query.time_of_day or 'any time of day'}:"
+            f" {times}.{picked}"
+        )
+    if state.last_booking:
+        booking = state.last_booking
+        lines.append(
+            f"- Last booked or moved: “{booking.title}” with {booking.who}, "
+            f"{format_span(booking.start, booking.end, timezone)} (booking_uid {booking.uid})."
+        )
+    lines.append(
+        f"- Preferences: length {preferences.duration_minutes or DEFAULT_MINUTES} min, earliest start "
+        f"{format_clock_short(preferences.earliest_start or WORKDAY_START)}, "
+        f"buffer {preferences.buffer_minutes or 0} min."
+    )
+    return "\n".join(lines)
 
 
 def build_options(
     settings: Settings,
-    cal: CalClient,
     session_store: SessionStore,
     conversation_id: UUID,
     resume: bool,
-    now: datetime,
-    proposals: list[Proposal],
+    context: TurnContext,
 ) -> ClaudeAgentOptions:
     timezone = settings.timezone
-    tools = build_tools(cal, timezone, settings.cal_event_type_id, now, proposals)
     system_prompt = SYSTEM_PROMPT.format(
-        calendar=calendar_context(now, timezone),
+        calendar=calendar_context(context.now, timezone),
         timezone=timezone.key,
-        event_type_id=settings.cal_event_type_id,
+        state=describe_state(context),
     )
     config_env = {"CLAUDE_CONFIG_DIR": settings.claude_config_dir} if settings.claude_config_dir else {}
     key_env = {"ANTHROPIC_API_KEY": settings.anthropic_api_key} if settings.anthropic_api_key else {}
@@ -90,7 +141,7 @@ def build_options(
         system_prompt=system_prompt,
         model=settings.slotty_model,
         effort=settings.slotty_effort,
-        mcp_servers={SERVER_NAME: create_sdk_mcp_server(SERVER_NAME, tools=tools)},
+        mcp_servers={SERVER_NAME: create_sdk_mcp_server(SERVER_NAME, tools=build_tools(context))},
         tools=[],
         allowed_tools=[f"mcp__{SERVER_NAME}__{name}" for name in TOOL_NAMES],
         permission_mode="dontAsk",
@@ -106,18 +157,22 @@ def build_options(
 
 
 async def stream_agent(prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[AgentEvent]:
-    message_text: list[str] = []
+    has_text = False
     async for message in query(prompt=prompt, options=options):
         match message:
+            case StreamEvent(event={"type": "message_start"}):
+                has_text = False
             case StreamEvent(event={"type": "content_block_delta", "delta": {"type": "text_delta", "text": text}}):
-                message_text.append(text)
-            case StreamEvent(event={"type": "message_delta", "delta": {"stop_reason": stop_reason}}):
-                if stop_reason != "tool_use" and message_text:
-                    yield TextDelta("".join(message_text))
-                message_text.clear()
-            case AssistantMessage(content=content):
-                for block in content:
-                    if isinstance(block, ToolUseBlock):
-                        yield ToolStarted(block.name.removeprefix(f"mcp__{SERVER_NAME}__"))
+                has_text = True
+                yield TextDelta(text)
+            case StreamEvent(
+                event={"type": "content_block_start", "content_block": {"type": "tool_use", "name": name}}
+            ):
+                if has_text:
+                    yield TextRetracted()
+                has_text = False
+                yield ToolStarted(name.removeprefix(f"mcp__{SERVER_NAME}__"))
+            case UserMessage():
+                yield ToolFinished()
             case _:
                 continue

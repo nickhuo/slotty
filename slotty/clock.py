@@ -33,6 +33,10 @@ def format_clock(moment: datetime) -> str:
     return moment.strftime("%-I:%M %p")
 
 
+def format_clock_short(moment: time) -> str:
+    return datetime.combine(date(2000, 1, 1), moment).strftime("%-I %p" if moment.minute == 0 else "%-I:%M %p")
+
+
 def format_moment(moment: datetime, timezone: ZoneInfo) -> str:
     local = moment.astimezone(timezone)
     return f"{local:%a, %b %-d}, {format_clock(local)} {local:%Z}"

@@ -27,9 +27,8 @@ from slotty.calcom import INACTIVE_STATUSES, CalApiError, CalClient
 from slotty.clock import format_moment
 from slotty.config import Settings
 from slotty.db import ChatMessage, ConversationRepository, PendingAction
-from slotty.offers import offer_event, rank_slots
-from slotty.state import SlotOffer, SlotQuery, Undo
-from slotty.tools import OfferRequest, TurnContext, create_offer
+from slotty.offers import OfferRequest, retry_request, show_offer
+from slotty.state import TurnContext, Undo
 from slotty.ui import ChatEvent, UndoView
 
 TOOL_LABELS = {
@@ -148,7 +147,7 @@ class Turn:
                 else:
                     choice = state.choice if state.choice and uid in state.choice.booking_uids else None
                     yield ChatEvent(type="status", text=TOOL_LABELS["offer_slots"])
-                    await create_offer(
+                    await show_offer(
                         self.context,
                         OfferRequest(
                             booking_uid=uid,
@@ -182,39 +181,6 @@ class Turn:
                     ChatEvent(type="undone", action_id=undo.action_id, status="confirmed", text=executed.text)
                 )
 
-    def alternatives(self, pending: PendingAction, taken: SlotTaken, booking: BookingRef | None) -> SlotOffer:
-        action = pending.action
-        assert not isinstance(action, CancelAction)
-        base = self.context.state.offer
-        start_date = taken.start.astimezone(self.timezone).date()
-        query = SlotQuery(
-            duration_minutes=pending.card.duration_minutes,
-            start_date=start_date,
-            end_date=start_date + timedelta(days=6),
-            time_of_day=base.query.time_of_day if base else None,
-        )
-        slots, _ = rank_slots(taken.open_slots, [], query, self.context.preferences, self.timezone)
-        if isinstance(action, BookAction):
-            event_type_id = action.event_type_id
-        else:
-            assert booking is not None
-            event_type_id = booking.event_type_id
-        attendee = (
-            Person(name=action.attendee_name, email=action.attendee_email, timezone=action.attendee_timezone)
-            if isinstance(action, BookAction) and action.attendee_name and action.attendee_email
-            else None
-        )
-        return SlotOffer(
-            query=query,
-            event_type_id=event_type_id,
-            title=pending.card.title,
-            attendee_name=attendee.name if attendee else (booking.who if booking else None),
-            attendee=attendee,
-            attendee_options=pending.card.attendee_options if attendee is None else [],
-            booking=booking,
-            slots=slots,
-        )
-
     async def confirm(self, pending: PendingAction) -> AsyncGenerator[ChatEvent]:
         state = self.context.state
         action = pending.action
@@ -244,17 +210,26 @@ class Turn:
             result = "That time was just taken, so nothing changed."
             await self.repo.resolve_action(pending.id, "failed", result)
             yield await self.record(ChatEvent(type="outcome", action_id=pending.id, status="failed", text=result))
-            booking = (
-                BookingRef.from_booking(await self.context.cal.get_booking(action.booking_uid))
-                if isinstance(action, RescheduleAction)
-                else None
-            )
-            offer = self.alternatives(pending, taken, booking)
-            state.offer = offer
+            retry = retry_request(taken.start, self.timezone)
+            base = state.offer
+            if base and base.picked == taken.start:
+                request = retry.model_copy(update={"refine": True})
+            elif isinstance(action, RescheduleAction):
+                request = retry.model_copy(update={"booking_uid": action.booking_uid})
+            else:
+                assert isinstance(action, BookAction), "only bookings and reschedules re-check their slot"
+                request = retry.model_copy(
+                    update={
+                        "event_type_id": action.event_type_id,
+                        "attendee_name": action.attendee_name,
+                        "attendee_email": action.attendee_email,
+                        "attendee_timezone": action.attendee_timezone,
+                    }
+                )
+            await show_offer(self.context, request, "That time was just taken. Next open times:")
             self.note(f"The user confirmed “{pending.summary}” but the time had just been taken; new times are shown.")
-            yield await self.record(
-                offer_event(offer, self.timezone, None, "That time was just taken. Next open times:")
-            )
+            for block in self.context.blocks:
+                yield await self.record(block)
             return
         except (CalApiError, httpx.HTTPError) as error:
             await self.repo.resolve_action(pending.id, "failed", str(error))

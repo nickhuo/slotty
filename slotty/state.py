@@ -1,10 +1,14 @@
-from datetime import date, time
+from dataclasses import dataclass, field
+from datetime import date, datetime, time
 from typing import Literal
 from uuid import UUID, uuid4
+from zoneinfo import ZoneInfo
 
 from pydantic import AwareDatetime, BaseModel, Field
 
-from slotty.actions import Action, BookingRef, Person
+from slotty.actions import Action, BookingRef, Person, Proposal
+from slotty.calcom import CalClient
+from slotty.ui import ChatEvent
 
 TimeOfDay = Literal["morning", "afternoon", "evening"]
 
@@ -17,6 +21,7 @@ class SlotQuery(BaseModel):
     not_before: time | None = None
     not_after: time | None = None
     prefer_time: time | None = None
+    after: AwareDatetime | None = None
 
 
 class SlotOffer(BaseModel):
@@ -61,3 +66,15 @@ class Preferences(BaseModel):
     earliest_start: time | None = None
     buffer_minutes: int | None = None
     asked: bool = False
+
+
+@dataclass
+class TurnContext:
+    cal: CalClient
+    timezone: ZoneInfo
+    default_event_type_id: int
+    now: datetime
+    state: ConversationState
+    preferences: Preferences
+    proposals: list[Proposal] = field(default_factory=list)
+    blocks: list[ChatEvent] = field(default_factory=list)

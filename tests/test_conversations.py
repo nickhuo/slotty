@@ -192,15 +192,11 @@ async def test_missing_email_is_asked_on_the_card(chat: Conversation) -> None:
 
 
 async def test_taken_time_shows_other_times(chat: Conversation) -> None:
-    reply = await chat.say("Book Dana Lee dana@lee.com Thursday at 2pm")
+    await chat.say("Book Dana Lee dana@lee.com Thursday at 2pm")
     assert not chat.proposed()
-    offered = (
-        [slot.start.astimezone(TIMEZONE).strftime("%-I:%M") for slot in chat.offer().slots]
-        if chat.of_type("offer")
-        else []
-    )
-    assert offered or ("1:30" in reply and "3:00" in reply), reply
-    assert "2:00" not in offered
+    offered = [slot.start for slot in chat.offer().slots]
+    assert len(offered) == 3
+    assert all(start > NOW.replace(day=17, hour=14) for start in offered)
     assert chat.fake.writes() == []
 
 

@@ -9,7 +9,7 @@ from pydantic import AwareDatetime, BaseModel, Field
 from slotty.calcom import Booking, CalClient
 from slotty.clock import format_moment, format_span
 
-RECHECK_WINDOW = timedelta(days=7)
+RECHECK_WINDOW = timedelta(days=1)
 
 
 class Person(BaseModel):
@@ -85,10 +85,9 @@ class Proposal(BaseModel):
 
 
 class SlotTaken(Exception):
-    def __init__(self, start: datetime, open_slots: list[datetime]) -> None:
+    def __init__(self, start: datetime) -> None:
         super().__init__(f"{start.isoformat()} is no longer open")
         self.start = start
-        self.open_slots = open_slots
 
 
 @dataclass
@@ -207,7 +206,7 @@ async def ensure_open(
 ) -> None:
     slots = await cal.get_slots(event_type_id, start, start + RECHECK_WINDOW, timezone, booking_uid_to_reschedule)
     if start not in slots:
-        raise SlotTaken(start, [slot for slot in slots if slot > start])
+        raise SlotTaken(start)
     else:
         return
 

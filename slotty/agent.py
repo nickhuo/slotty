@@ -11,10 +11,11 @@ from claude_agent_sdk import (
     query,
 )
 
-from slotty.clock import calendar_context, format_moment, format_span
+from slotty.clock import calendar_context, format_clock_short, format_moment, format_span
 from slotty.config import Settings
 from slotty.offers import DEFAULT_MINUTES, WORKDAY_START, range_label
-from slotty.tools import SERVER_NAME, TOOL_NAMES, TurnContext, build_tools, format_clock_short
+from slotty.state import TurnContext
+from slotty.tools import SERVER_NAME, TOOL_NAMES, build_tools
 
 SYSTEM_PROMPT = """\
 You are Slotty, a scheduling assistant for a busy founder who runs their day out of cal.com. They type one \
@@ -53,8 +54,8 @@ request matches more than one booking, call offer_bookings with all the matches.
 - "What's on today/tomorrow/this week": call show_agenda.
 - When the user states a lasting preference ("I never meet before 10", "default to 45 min", "keep 15 min \
 between meetings"), call save_preferences.
-- Offer only times a tool returned as open. When a requested time is taken, call offer_slots for that day \
-instead of listing alternatives in text.
+- Offer only times a tool returned as open. When a requested time is taken, propose_* already shows the next \
+open times as buttons.
 - You cannot change the calendar yourself. propose_* tools and the user's taps produce a confirm card, and \
 the app writes to cal.com only after the user taps its button. Make at most one proposal per turn.
 - Messages that start with "[Slotty]" come from the app and report what the user tapped and what cal.com \

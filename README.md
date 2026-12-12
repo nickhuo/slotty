@@ -116,7 +116,7 @@ The conversation tests run real Claude turns against the same fake cal.com, with
 
 **Time.** Every turn, the system prompt gets the current time in the user's time zone plus a 14-day table of dates and weekdays, so "Thursday afternoon" resolves to a concrete date without weekday arithmetic. Tools take local `YYYY-MM-DDTHH:MM` strings. `slotty/clock.py` attaches the user's `ZoneInfo` (DST-aware) and converts to UTC (`...Z`) for every cal.com call. Summaries and lists are formatted back in the user's time zone.
 
-**Availability.** Only times returned by `GET /slots` are offered or proposed. If a requested time isn't open, the tool fetches slots from two days before to three days after it and returns the three nearest, which the model offers. Rescheduling passes `bookingUidToReschedule` so the booking's current slot counts as free.
+**Availability.** Only times returned by `GET /slots` are offered or proposed. Every offer, whether from a request, a follow-up, a tapped booking, or a time that turned out to be taken, goes through `show_offer` in `slotty/offers.py`, so defaults, preferences, ranking and the "taken, here are the next 3" fallback behave the same everywhere. An exact time is checked with one function (`ensure_open`) both when it's proposed and right before it's written. Rescheduling passes `bookingUidToReschedule` so the booking's current slot counts as free.
 
 **API versions.** Each endpoint sends its own `cal-api-version` header: `2026-05-01` for listing bookings (cursor paging, followed to the end), `2026-02-25` for getting, creating, cancelling, and rescheduling, `2024-09-04` for slots, and `2026-06-12` for event types.
 

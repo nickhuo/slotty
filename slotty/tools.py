@@ -1,37 +1,34 @@
 from collections.abc import Awaitable
-from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
-from typing import Any, Literal
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta
+from typing import Any
 
 import httpx
 from claude_agent_sdk import SdkMcpTool, tool
-from pydantic import BaseModel
 
 from slotty.actions import (
     BookingRef,
     Person,
     Proposal,
+    SlotTaken,
     book_proposal,
     cancel_proposal,
+    ensure_open,
     reschedule_proposal,
 )
-from slotty.calcom import INACTIVE_STATUSES, CalApiError, CalClient, EventType
-from slotty.clock import format_moment, format_span, parse_local, parse_local_range
+from slotty.calcom import INACTIVE_STATUSES, CalApiError
+from slotty.clock import format_clock_short, format_moment, format_span, parse_local, parse_local_range
 from slotty.offers import (
-    DEFAULT_BUSINESS_DAYS,
     DEFAULT_MINUTES,
-    WORKDAY_END,
     WORKDAY_START,
+    Offered,
+    OfferRequest,
     booking_row,
-    event_type_for_length,
+    event_type_by_id,
     find_contacts,
-    minutes_of_day,
-    next_business_days,
-    offer_event,
-    open_slots,
+    retry_request,
+    show_offer,
 )
-from slotty.state import BookingChoice, ConversationState, Preferences, SlotOffer, SlotQuery, TimeOfDay
+from slotty.state import BookingChoice, Preferences, TurnContext
 from slotty.ui import AgendaView, ChatEvent, ChoiceView
 
 SERVER_NAME = "cal"
@@ -46,164 +43,28 @@ TOOL_NAMES = [
     "show_agenda",
     "save_preferences",
 ]
-LOCAL_FORMAT = "%Y-%m-%dT%H:%M"
-SHIFT_MINUTES = 60
 TIME_OF_DAY_SCHEMA = {"type": "string", "enum": ["morning", "afternoon", "evening"]}
 
 
-@dataclass
-class TurnContext:
-    cal: CalClient
-    timezone: ZoneInfo
-    default_event_type_id: int
-    now: datetime
-    state: ConversationState
-    preferences: Preferences
-    proposals: list[Proposal] = field(default_factory=list)
-    blocks: list[ChatEvent] = field(default_factory=list)
-
-
-class OfferRequest(BaseModel):
-    attendee_name: str | None = None
-    attendee_email: str | None = None
-    attendee_timezone: str | None = None
-    duration_minutes: int | None = None
-    start_date: date | None = None
-    end_date: date | None = None
-    time_of_day: TimeOfDay | None = None
-    shift: Literal["later", "earlier"] | None = None
-    booking_uid: str | None = None
-    refine: bool = False
-
-
-def shifted(base: SlotOffer, shift: Literal["later", "earlier"], timezone: ZoneInfo) -> tuple[time | None, time | None]:
-    if not base.slots:
-        raise ValueError("There are no offered times to move later or earlier. Ask for another range instead.")
-    else:
-        clocks = [minutes_of_day(slot.astimezone(timezone).time()) for slot in base.slots]
-        if shift == "later":
-            minutes = min(max(clocks) + SHIFT_MINUTES, 23 * 60 + 59)
-            return time(minutes // 60, minutes % 60), None
-        else:
-            minutes = max(min(clocks) - SHIFT_MINUTES, 0)
-            return None, time(minutes // 60, minutes % 60)
-
-
-async def create_offer(context: TurnContext, request: OfferRequest) -> str:
-    cal, timezone, preferences = context.cal, context.timezone, context.preferences
-    base = context.state.offer if request.refine else None
-    if request.refine and base is None:
-        raise ValueError("There is no current offer to refine. Call offer_slots without refine.")
-    defaults: list[str] = []
-    booking_uid = request.booking_uid or (base.booking.uid if base and base.booking else None)
-    booking_ref: BookingRef | None = None
-    attendee: Person | None = None
-    attendee_options: list[Person] = []
-    attendee_name: str | None = None
-    if booking_uid:
-        booking = await cal.get_booking(booking_uid)
-        if booking.status in INACTIVE_STATUSES:
-            raise ValueError(f"Booking {booking.uid} is {booking.status} and cannot be rescheduled.")
-        booking_ref = BookingRef.from_booking(booking)
-        if request.duration_minutes and request.duration_minutes != booking_ref.minutes:
-            raise ValueError(
-                f"Moving a booking keeps its length ({booking_ref.minutes} min). To change the length, cancel it "
-                "and book a new meeting."
-            )
-        minutes, event_type_id, title = booking_ref.minutes, booking_ref.event_type_id, booking_ref.title
-        attendee_name = booking_ref.who
-    else:
-        if request.duration_minutes:
-            minutes = request.duration_minutes
-        elif base:
-            minutes = base.query.duration_minutes
-        elif preferences.duration_minutes:
-            minutes = preferences.duration_minutes
-            defaults.append(f"{minutes} min (your usual)")
-        else:
-            minutes = DEFAULT_MINUTES
-            defaults.append(f"{minutes} min")
-        event_type = await event_type_for_length(cal, minutes, context.default_event_type_id)
-        event_type_id, title = event_type.id, event_type.title
-        if request.attendee_email:
-            attendee = Person(
-                name=request.attendee_name or request.attendee_email.split("@")[0],
-                email=request.attendee_email,
-                timezone=request.attendee_timezone,
-            )
-            attendee_name = attendee.name
-        elif request.attendee_name:
-            matches = await find_contacts(cal, request.attendee_name, context.now)
-            attendee = matches[0] if len(matches) == 1 else None
-            attendee_options = matches if len(matches) > 1 else []
-            attendee_name = request.attendee_name
-        elif base:
-            attendee, attendee_options, attendee_name = base.attendee, base.attendee_options, base.attendee_name
-
-    if request.start_date:
-        start_date, end_date = request.start_date, request.end_date or request.start_date
-    elif base:
-        start_date, end_date = base.query.start_date, base.query.end_date
-    else:
-        start_date, end_date = next_business_days(context.now.astimezone(timezone).date(), DEFAULT_BUSINESS_DAYS)
-        defaults.append(f"the next {DEFAULT_BUSINESS_DAYS} business days")
-    time_of_day = request.time_of_day or (base.query.time_of_day if base else None)
-    prefer_time = (
-        booking_ref.start.astimezone(timezone).time().replace(tzinfo=None) if booking_ref and not time_of_day else None
-    )
-    if prefer_time:
-        defaults.append(f"near its current time ({format_clock_short(prefer_time)})")
-    elif time_of_day is None:
-        day_open = preferences.earliest_start or WORKDAY_START
-        defaults.append(f"{format_clock_short(day_open)}–{format_clock_short(WORKDAY_END)}")
-    not_before, not_after = shifted(base, request.shift, timezone) if base and request.shift else (None, None)
-    query = SlotQuery(
-        duration_minutes=minutes,
-        start_date=start_date,
-        end_date=end_date,
-        time_of_day=time_of_day,
-        not_before=not_before,
-        not_after=not_after,
-        prefer_time=prefer_time,
-    )
-    slots, fell_back = await open_slots(cal, query, event_type_id, booking_uid, preferences, context.now, timezone)
-    offer = SlotOffer(
-        query=query,
-        event_type_id=event_type_id,
-        title=title,
-        attendee_name=attendee_name,
-        attendee=attendee,
-        attendee_options=attendee_options,
-        booking=booking_ref,
-        slots=slots,
-    )
-    context.state.offer = offer
-    context.state.choice = None
-    defaults_line = f"Assumed {', '.join(defaults)}." if defaults else None
-    if defaults_line and not preferences.asked:
-        defaults_line += " Tell me your usual length, earliest start or buffer between meetings and I'll remember it."
-        preferences.asked = True
-    if not slots:
-        note = "No open times in this range. Try other days."
-    elif fell_back:
-        note = f"Not enough {time_of_day} times, so I added the closest others."
-    else:
-        note = None
-    context.blocks.append(offer_event(offer, timezone, defaults_line, note))
-
+def describe_offer(offered: Offered, context: TurnContext) -> str:
+    offer, timezone = offered.offer, context.timezone
+    query = offer.query
     lines = [
-        f"The app shows the user {len(slots)} time buttons for {minutes} min "
-        f"({start_date:%a %b %-d} – {end_date:%a %b %-d}{f', {time_of_day}' if time_of_day else ''}):",
-        *[f"- {format_moment(slot, timezone)}" for slot in slots],
+        f"The app shows the user {len(offer.slots)} time buttons for {query.duration_minutes} min "
+        f"({query.start_date:%a %b %-d} – {query.end_date:%a %b %-d}"
+        f"{f', {query.time_of_day}' if query.time_of_day else ''}):",
+        *[f"- {format_moment(slot, timezone)}" for slot in offer.slots],
+        f"Defaults applied: {', '.join(offered.defaults)}." if offered.defaults else "No defaults applied.",
     ]
-    lines.append(f"Defaults applied: {', '.join(defaults)}." if defaults else "No defaults applied.")
-    if note:
-        lines.append(f"Shown note: {note}")
-    if attendee_options:
-        people = ", ".join(f"{person.name} ({person.email})" for person in attendee_options)
-        lines.append(f"Several contacts match “{attendee_name}”: {people}. The confirm card lets the user pick one.")
-    elif attendee_name and not attendee and not booking_ref:
-        lines.append(f"No past booking gives an email for “{attendee_name}”; the confirm card will ask for it.")
+    if offered.note:
+        lines.append(f"Shown note: {offered.note}")
+    if offer.attendee_options:
+        people = ", ".join(f"{person.name} ({person.email})" for person in offer.attendee_options)
+        lines.append(
+            f"Several contacts match “{offer.attendee_name}”: {people}. The confirm card lets the user pick one."
+        )
+    elif offer.attendee_name and not offer.attendee and not offer.booking:
+        lines.append(f"No past booking gives an email for “{offer.attendee_name}”; the confirm card will ask for it.")
     lines.append(
         "The user already sees these times as buttons. End your turn now without writing any text. Write one "
         "short sentence only if several contacts match the name."
@@ -211,53 +72,21 @@ async def create_offer(context: TurnContext, request: OfferRequest) -> str:
     return "\n".join(lines)
 
 
-def format_clock_short(moment: time) -> str:
-    return datetime.combine(date(2000, 1, 1), moment).strftime("%-I %p" if moment.minute == 0 else "%-I:%M %p")
-
-
 def build_tools(context: TurnContext) -> list[SdkMcpTool[Any]]:
     cal, timezone, now = context.cal, context.timezone, context.now
     default_event_type_id = context.default_event_type_id
 
-    async def find_event_type(event_type_id: int) -> EventType:
-        event_types = await cal.list_event_types()
-        matches = [event_type for event_type in event_types if event_type.id == event_type_id]
-        if not matches:
-            raise ValueError(f"No event type with id {event_type_id}. Call list_event_types to see valid ids.")
+    def check_future(start: datetime) -> None:
+        if start <= now:
+            raise ValueError(f"{format_moment(start, timezone)} is in the past. Now is {format_moment(now, timezone)}.")
         else:
-            return matches[0]
+            return
 
-    async def open_slots_near(
-        event_type_id: int, target: datetime, booking_uid_to_reschedule: str | None = None
-    ) -> list[datetime]:
-        if target <= now:
-            raise ValueError(
-                f"{format_moment(target, timezone)} is in the past. Now is {format_moment(now, timezone)}."
-            )
-        else:
-            return await cal.get_slots(
-                event_type_id,
-                max(now, target - timedelta(days=2)),
-                target + timedelta(days=3),
-                timezone,
-                booking_uid_to_reschedule,
-            )
-
-    def unavailable(target: datetime, slots: list[datetime]) -> str:
-        nearest = sorted(slots, key=lambda slot: abs(slot - target))[:3]
-        if not nearest:
-            return (
-                f"{format_moment(target, timezone)} is not available, and there are no open slots within 3 days of it."
-            )
-        else:
-            options = "\n".join(
-                f"- {format_moment(slot, timezone)} (start={slot.astimezone(timezone):{LOCAL_FORMAT}})"
-                for slot in sorted(nearest)
-            )
-            return (
-                f"{format_moment(target, timezone)} is not available. Nothing was proposed. "
-                f"Offer the user these nearest open slots:\n{options}"
-            )
+    async def taken_instead(start: datetime, request: OfferRequest) -> str:
+        offered = await show_offer(context, request, f"{format_moment(start, timezone)} is taken. Next open times:")
+        return f"{format_moment(start, timezone)} is not available, so nothing was proposed.\n" + describe_offer(
+            offered, context
+        )
 
     def propose(proposal: Proposal) -> str:
         replaced = " It replaces the earlier proposal from this turn." if context.proposals else ""
@@ -353,14 +182,14 @@ def build_tools(context: TurnContext) -> list[SdkMcpTool[Any]]:
     )
     async def offer_slots(args: dict[str, Any]) -> dict[str, Any]:
         async def work() -> str:
-            return await create_offer(context, OfferRequest.model_validate(args))
+            return describe_offer(await show_offer(context, OfferRequest.model_validate(args)), context)
 
         return await guarded(work())
 
     @tool(
         "propose_booking",
         "For an exact start time: check that it is open and show a confirm card. This does not book; the app "
-        "books only after the user taps the card. If the time is taken it returns the nearest open slots instead. "
+        "books only after the user taps the card. If the time is taken it shows the next open times as buttons. "
         "Without an email the app looks the name up in past bookings, and the card asks if that fails.",
         {
             "type": "object",
@@ -380,10 +209,22 @@ def build_tools(context: TurnContext) -> list[SdkMcpTool[Any]]:
     async def propose_booking(args: dict[str, Any]) -> dict[str, Any]:
         async def work() -> str:
             start = parse_local(args["start"], timezone)
-            event_type = await find_event_type(args.get("event_type_id") or default_event_type_id)
-            slots = await open_slots_near(event_type.id, start)
-            if start not in slots:
-                return unavailable(start, slots)
+            check_future(start)
+            event_type = await event_type_by_id(cal, args.get("event_type_id") or default_event_type_id)
+            try:
+                await ensure_open(cal, event_type.id, start, timezone, None)
+            except SlotTaken:
+                return await taken_instead(
+                    start,
+                    retry_request(start, timezone).model_copy(
+                        update={
+                            "event_type_id": event_type.id,
+                            "attendee_name": args["attendee_name"],
+                            "attendee_email": args.get("attendee_email"),
+                            "attendee_timezone": args.get("attendee_timezone"),
+                        }
+                    ),
+                )
             else:
                 email = args.get("attendee_email")
                 matches = [] if email else await find_contacts(cal, args["attendee_name"], now)
@@ -436,7 +277,7 @@ def build_tools(context: TurnContext) -> list[SdkMcpTool[Any]]:
         "propose_reschedule",
         "For an exact new start time: check it is open for an existing booking and show a confirm card. This "
         "does not reschedule; the app reschedules only after the user taps the card. If the time is taken it "
-        "returns the nearest open slots instead.",
+        "shows the next open times as buttons.",
         {
             "type": "object",
             "properties": {
@@ -452,9 +293,13 @@ def build_tools(context: TurnContext) -> list[SdkMcpTool[Any]]:
             new_start = parse_local(args["new_start"], timezone)
             if booking.status in INACTIVE_STATUSES:
                 raise ValueError(f"Booking {booking.uid} is {booking.status} and cannot be rescheduled.")
-            slots = await open_slots_near(booking.event_type.id, new_start, booking.uid)
-            if new_start not in slots:
-                return unavailable(new_start, slots)
+            check_future(new_start)
+            try:
+                await ensure_open(cal, booking.event_type.id, new_start, timezone, booking.uid)
+            except SlotTaken:
+                return await taken_instead(
+                    new_start, retry_request(new_start, timezone).model_copy(update={"booking_uid": booking.uid})
+                )
             else:
                 return propose(reschedule_proposal(BookingRef.from_booking(booking), new_start, timezone))
 

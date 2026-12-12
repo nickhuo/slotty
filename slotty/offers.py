@@ -1,11 +1,15 @@
+from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from itertools import groupby
+from typing import Literal
 from zoneinfo import ZoneInfo
 
+from pydantic import AwareDatetime, BaseModel
+
 from slotty.actions import BookingRef, Person
-from slotty.calcom import CalClient, EventType
-from slotty.clock import day_start, format_clock, format_moment
-from slotty.state import Preferences, SlotOffer, SlotQuery, TimeOfDay
+from slotty.calcom import INACTIVE_STATUSES, CalClient, EventType
+from slotty.clock import day_start, format_clock, format_clock_short, format_moment
+from slotty.state import Preferences, SlotOffer, SlotQuery, TimeOfDay, TurnContext
 from slotty.ui import BookingRow, ChatEvent, OfferView, SlotButton
 
 TIME_OF_DAY_WINDOWS: dict[TimeOfDay, tuple[time, time]] = {
@@ -20,6 +24,30 @@ DEFAULT_MINUTES = 30
 DEFAULT_BUSINESS_DAYS = 5
 OFFER_SIZE = 3
 SAME_DAY_GAP = timedelta(hours=1)
+SHIFT_MINUTES = 60
+RETRY_DAYS = 6
+
+
+class OfferRequest(BaseModel):
+    attendee_name: str | None = None
+    attendee_email: str | None = None
+    attendee_timezone: str | None = None
+    duration_minutes: int | None = None
+    event_type_id: int | None = None
+    start_date: date | None = None
+    end_date: date | None = None
+    time_of_day: TimeOfDay | None = None
+    shift: Literal["later", "earlier"] | None = None
+    booking_uid: str | None = None
+    refine: bool = False
+    after: AwareDatetime | None = None
+
+
+@dataclass
+class Offered:
+    offer: SlotOffer
+    defaults: list[str]
+    note: str | None
 
 
 def next_business_days(today: date, count: int) -> tuple[date, date]:
@@ -107,7 +135,7 @@ async def open_slots(
     now: datetime,
     timezone: ZoneInfo,
 ) -> tuple[list[datetime], bool]:
-    range_start = max(now, day_start(query.start_date, timezone))
+    range_start = max(now, day_start(query.start_date, timezone), query.after or now)
     range_end = day_start(query.end_date + timedelta(days=1), timezone)
     if range_end <= range_start:
         raise ValueError(f"{query.start_date:%a, %b %-d} – {query.end_date:%a, %b %-d} is in the past.")
@@ -124,6 +152,14 @@ async def open_slots(
             else []
         )
         return rank_slots(slots, busy, query, preferences, timezone)
+
+
+async def event_type_by_id(cal: CalClient, event_type_id: int) -> EventType:
+    matches = [event_type for event_type in await cal.list_event_types() if event_type.id == event_type_id]
+    if not matches:
+        raise ValueError(f"No event type with id {event_type_id}. Call list_event_types to see valid ids.")
+    else:
+        return matches[0]
 
 
 async def event_type_for_length(cal: CalClient, minutes: int, default_event_type_id: int) -> EventType:
@@ -235,3 +271,134 @@ def booking_row(booking: BookingRef, timezone: ZoneInfo) -> BookingRow:
         title=booking.title,
         who=booking.who,
     )
+
+
+def shifted(base: SlotOffer, shift: Literal["later", "earlier"], timezone: ZoneInfo) -> tuple[time | None, time | None]:
+    if not base.slots:
+        raise ValueError("There are no offered times to move later or earlier. Ask for another range instead.")
+    else:
+        clocks = [minutes_of_day(slot.astimezone(timezone).time()) for slot in base.slots]
+        if shift == "later":
+            minutes = min(max(clocks) + SHIFT_MINUTES, 23 * 60 + 59)
+            return time(minutes // 60, minutes % 60), None
+        else:
+            minutes = max(min(clocks) - SHIFT_MINUTES, 0)
+            return None, time(minutes // 60, minutes % 60)
+
+
+def retry_request(after: datetime, timezone: ZoneInfo) -> OfferRequest:
+    day = after.astimezone(timezone).date()
+    return OfferRequest(start_date=day, end_date=day + timedelta(days=RETRY_DAYS), after=after)
+
+
+async def show_offer(context: TurnContext, request: OfferRequest, note: str | None = None) -> Offered:
+    cal, timezone, preferences = context.cal, context.timezone, context.preferences
+    base = context.state.offer if request.refine else None
+    if request.refine and base is None:
+        raise ValueError("There is no current offer to refine. Call offer_slots without refine.")
+    defaults: list[str] = []
+    booking_uid = request.booking_uid or (base.booking.uid if base and base.booking else None)
+    booking_ref: BookingRef | None = None
+    attendee: Person | None = None
+    attendee_options: list[Person] = []
+    attendee_name: str | None = None
+    if booking_uid:
+        booking = await cal.get_booking(booking_uid)
+        if booking.status in INACTIVE_STATUSES:
+            raise ValueError(f"Booking {booking.uid} is {booking.status} and cannot be rescheduled.")
+        booking_ref = BookingRef.from_booking(booking)
+        if request.duration_minutes and request.duration_minutes != booking_ref.minutes:
+            raise ValueError(
+                f"Moving a booking keeps its length ({booking_ref.minutes} min). To change the length, cancel it "
+                "and book a new meeting."
+            )
+        minutes, event_type_id, title = booking_ref.minutes, booking_ref.event_type_id, booking_ref.title
+        attendee_name = booking_ref.who
+    else:
+        if request.event_type_id:
+            event_type = await event_type_by_id(cal, request.event_type_id)
+        else:
+            if request.duration_minutes:
+                minutes = request.duration_minutes
+            elif base:
+                minutes = base.query.duration_minutes
+            elif preferences.duration_minutes:
+                minutes = preferences.duration_minutes
+                defaults.append(f"{minutes} min (your usual)")
+            else:
+                minutes = DEFAULT_MINUTES
+                defaults.append(f"{minutes} min")
+            event_type = await event_type_for_length(cal, minutes, context.default_event_type_id)
+        minutes, event_type_id, title = event_type.length_in_minutes, event_type.id, event_type.title
+        if request.attendee_email:
+            attendee = Person(
+                name=request.attendee_name or request.attendee_email.split("@")[0],
+                email=request.attendee_email,
+                timezone=request.attendee_timezone,
+            )
+            attendee_name = attendee.name
+        elif request.attendee_name:
+            matches = await find_contacts(cal, request.attendee_name, context.now)
+            attendee = matches[0] if len(matches) == 1 else None
+            attendee_options = matches if len(matches) > 1 else []
+            attendee_name = request.attendee_name
+        elif base:
+            attendee, attendee_options, attendee_name = base.attendee, base.attendee_options, base.attendee_name
+
+    if request.start_date:
+        start_date, end_date = request.start_date, request.end_date or request.start_date
+    elif base:
+        start_date, end_date = base.query.start_date, base.query.end_date
+    else:
+        start_date, end_date = next_business_days(context.now.astimezone(timezone).date(), DEFAULT_BUSINESS_DAYS)
+        defaults.append(f"the next {DEFAULT_BUSINESS_DAYS} business days")
+    time_of_day = request.time_of_day or (base.query.time_of_day if base else None)
+    if time_of_day or (request.after is None and booking_ref is None):
+        prefer_time = None
+    elif request.after:
+        prefer_time = request.after.astimezone(timezone).time().replace(tzinfo=None)
+    else:
+        assert booking_ref is not None
+        prefer_time = booking_ref.start.astimezone(timezone).time().replace(tzinfo=None)
+        defaults.append(f"near its current time ({format_clock_short(prefer_time)})")
+    if time_of_day is None and prefer_time is None:
+        day_open = preferences.earliest_start or WORKDAY_START
+        defaults.append(f"{format_clock_short(day_open)}–{format_clock_short(WORKDAY_END)}")
+    not_before, not_after = shifted(base, request.shift, timezone) if base and request.shift else (None, None)
+    query = SlotQuery(
+        duration_minutes=minutes,
+        start_date=start_date,
+        end_date=end_date,
+        time_of_day=time_of_day,
+        not_before=not_before,
+        not_after=not_after,
+        prefer_time=prefer_time,
+        after=request.after,
+    )
+    slots, fell_back = await open_slots(cal, query, event_type_id, booking_uid, preferences, context.now, timezone)
+    offer = SlotOffer(
+        query=query,
+        event_type_id=event_type_id,
+        title=title,
+        attendee_name=attendee_name,
+        attendee=attendee,
+        attendee_options=attendee_options,
+        booking=booking_ref,
+        slots=slots,
+    )
+    context.state.offer = offer
+    context.state.choice = None
+    defaults_line = f"Assumed {', '.join(defaults)}." if defaults else None
+    if defaults_line and not preferences.asked:
+        defaults_line += " Tell me your usual length, earliest start or buffer between meetings and I'll remember it."
+        preferences.asked = True
+    if not slots:
+        shown_note = "No open times in this range. Try other days."
+    elif note:
+        shown_note = note
+    elif fell_back:
+        shown_note = f"Not enough {time_of_day} times, so I added the closest others."
+    else:
+        shown_note = None
+    context.blocks.append(offer_event(offer, timezone, defaults_line, shown_note))
+    return Offered(offer, defaults, shown_note)

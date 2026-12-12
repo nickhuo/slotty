@@ -4,15 +4,17 @@ from datetime import datetime
 from pathlib import Path
 from uuid import UUID
 
+import httpx
 from fastapi import FastAPI, Request
 from fastapi.sse import EventSourceResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from slotty.calcom import CalClient
+from slotty.calcom import Booking, CalApiError, CalClient
 from slotty.chat import ChatTurn, run_turn
 from slotty.config import get_settings
 from slotty.db import ChatMessage, ConversationRepository, PostgresSessionStore, create_pool
+from slotty.suggestions import build_suggestions, suggestion_window
 from slotty.ui import ChatEvent
 
 STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
@@ -69,6 +71,20 @@ async def conversation(conversation_id: UUID, request: Request) -> ConversationH
         open_undo_id=state.undo.id if state.undo else None,
         timezone=get_settings().user_timezone,
     )
+
+
+@app.get("/api/suggestions")
+async def suggestions(request: Request) -> list[str]:
+    settings = get_settings()
+    now = datetime.now(settings.timezone)
+    repo: ConversationRepository = request.app.state.repo
+    past_messages = await repo.recent_user_messages()
+    bookings: list[Booking]
+    try:
+        bookings = await request.app.state.cal.list_bookings(*suggestion_window(now))
+    except (CalApiError, httpx.HTTPError):
+        bookings = []
+    return build_suggestions(past_messages, bookings, now, settings.timezone)
 
 
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")

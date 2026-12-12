@@ -13,7 +13,8 @@ from claude_agent_sdk import (
 )
 from pydantic import BaseModel, TypeAdapter
 
-from slotty.actions import Action, Proposal
+from slotty.actions import Action, Card, Proposal
+from slotty.state import ConversationState, Preferences
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS claude_session_store (
@@ -49,9 +50,20 @@ CREATE TABLE IF NOT EXISTS chat_messages (
   created_at      timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS chat_messages_conversation_idx ON chat_messages (conversation_id, id);
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS state jsonb NOT NULL DEFAULT '{}'::jsonb;
+ALTER TABLE pending_actions ADD COLUMN IF NOT EXISTS card jsonb;
+UPDATE pending_actions SET status = 'superseded', resolved_at = now() WHERE status = 'pending' AND card IS NULL;
+ALTER TABLE chat_messages DROP CONSTRAINT IF EXISTS chat_messages_role_check;
+ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_role_check
+  CHECK (role IN ('user', 'assistant', 'proposal', 'outcome', 'offer', 'choice', 'agenda', 'undone'));
+CREATE TABLE IF NOT EXISTS preferences (
+  user_key text PRIMARY KEY,
+  body     jsonb NOT NULL
+);
 """
 
 ActionStatus = Literal["pending", "confirmed", "declined", "failed", "superseded"]
+MessageRole = Literal["user", "assistant", "proposal", "outcome", "offer", "choice", "agenda", "undone"]
 action_adapter: TypeAdapter[Action] = TypeAdapter(Action)
 
 
@@ -59,10 +71,11 @@ class PendingAction(BaseModel):
     id: UUID
     action: Action
     summary: str
+    card: Card
 
 
 class ChatMessage(BaseModel):
-    role: Literal["user", "assistant", "proposal", "outcome"]
+    role: MessageRole
     body: dict[str, Any]
 
 
@@ -145,8 +158,9 @@ class PostgresSessionStore(SessionStore):
 
 
 class ConversationRepository:
-    def __init__(self, pool: asyncpg.Pool) -> None:
+    def __init__(self, pool: asyncpg.Pool, user_key: str = "owner") -> None:
         self.pool = pool
+        self.user_key = user_key
 
     async def ensure(self, conversation_id: UUID) -> bool:
         await self.pool.execute("INSERT INTO conversations (id) VALUES ($1) ON CONFLICT DO NOTHING", conversation_id)
@@ -158,7 +172,7 @@ class ConversationRepository:
     async def open_action(self, conversation_id: UUID) -> PendingAction | None:
         row = await self.pool.fetchrow(
             """
-            SELECT id, action, summary FROM pending_actions
+            SELECT id, action, summary, card FROM pending_actions
             WHERE conversation_id = $1 AND status = 'pending'
             ORDER BY created_at DESC LIMIT 1
             """,
@@ -168,7 +182,10 @@ class ConversationRepository:
             return None
         else:
             return PendingAction(
-                id=row["id"], action=action_adapter.validate_json(row["action"]), summary=row["summary"]
+                id=row["id"],
+                action=action_adapter.validate_json(row["action"]),
+                summary=row["summary"],
+                card=Card.model_validate_json(row["card"]),
             )
 
     async def save_proposal(self, conversation_id: UUID, proposal: Proposal) -> UUID:
@@ -181,11 +198,20 @@ class ConversationRepository:
                 conversation_id,
             )
             return await connection.fetchval(
-                "INSERT INTO pending_actions (conversation_id, action, summary) VALUES ($1, $2, $3) RETURNING id",
+                """
+                INSERT INTO pending_actions (conversation_id, action, summary, card)
+                VALUES ($1, $2, $3, $4) RETURNING id
+                """,
                 conversation_id,
                 proposal.action.model_dump_json(),
                 proposal.summary,
+                proposal.card.model_dump_json(),
             )
+
+    async def update_action(self, action_id: UUID, action: Action) -> None:
+        await self.pool.execute(
+            "UPDATE pending_actions SET action = $2 WHERE id = $1", action_id, action.model_dump_json()
+        )
 
     async def resolve_action(self, action_id: UUID, status: ActionStatus, result: str | None) -> None:
         await self.pool.execute(
@@ -208,3 +234,26 @@ class ConversationRepository:
             "SELECT role, body FROM chat_messages WHERE conversation_id = $1 ORDER BY id", conversation_id
         )
         return [ChatMessage(role=row["role"], body=json.loads(row["body"])) for row in rows]
+
+    async def state(self, conversation_id: UUID) -> ConversationState:
+        body = await self.pool.fetchval("SELECT state FROM conversations WHERE id = $1", conversation_id)
+        return ConversationState.model_validate_json(body) if body else ConversationState()
+
+    async def save_state(self, conversation_id: UUID, state: ConversationState) -> None:
+        await self.pool.execute(
+            "UPDATE conversations SET state = $2 WHERE id = $1", conversation_id, state.model_dump_json()
+        )
+
+    async def preferences(self) -> Preferences:
+        body = await self.pool.fetchval("SELECT body FROM preferences WHERE user_key = $1", self.user_key)
+        return Preferences.model_validate_json(body) if body else Preferences()
+
+    async def save_preferences(self, preferences: Preferences) -> None:
+        await self.pool.execute(
+            """
+            INSERT INTO preferences (user_key, body) VALUES ($1, $2)
+            ON CONFLICT (user_key) DO UPDATE SET body = EXCLUDED.body
+            """,
+            self.user_key,
+            preferences.model_dump_json(),
+        )

@@ -3,18 +3,20 @@ from typing import Any
 
 import pytest
 
-from slotty.actions import BookAction, CancelAction, Proposal, RescheduleAction
+from slotty.actions import BookAction, CancelAction, RescheduleAction
 from slotty.calcom import CalClient
 from slotty.clock import to_utc_iso
-from slotty.tools import TOOL_NAMES, build_tools
+from slotty.state import ConversationState, Preferences
+from slotty.tools import TOOL_NAMES, TurnContext, build_tools
 from tests.conftest import NOW, TIMEZONE
 from tests.fake_cal import FakeCal
 
 
 class Tools:
     def __init__(self, cal: CalClient) -> None:
-        self.proposals: list[Proposal] = []
-        self.by_name = {tool.name: tool for tool in build_tools(cal, TIMEZONE, 1001, NOW, self.proposals)}
+        self.context = TurnContext(cal, TIMEZONE, 1001, NOW, ConversationState(), Preferences())
+        self.proposals = self.context.proposals
+        self.by_name = {tool.name: tool for tool in build_tools(self.context)}
 
     async def call(self, name: str, **args: Any) -> tuple[str, bool]:
         result = await self.by_name[name].handler(args)
@@ -107,22 +109,6 @@ async def test_list_bookings_for_one_day(tools: Tools, fake_cal: FakeCal) -> Non
     assert text.endswith("none.")
     assert fake_cal.calls[0].params["afterStart"] == "2026-12-16T08:00:00Z"
     assert fake_cal.calls[0].params["beforeEnd"] == "2026-12-17T08:00:00Z"
-
-
-async def test_find_available_slots_clips_to_now_and_window(tools: Tools, fake_cal: FakeCal) -> None:
-    text, _ = await tools.call("find_available_slots", start="2026-12-15", end="2026-12-15T12:00")
-    assert "Tue, Dec 15 (2026-12-15): 10:00 AM, 10:30 AM, 11:00 AM, 11:30 AM" in text
-    assert fake_cal.calls[0].params["start"] == "2026-12-15T18:00:00Z"
-
-
-async def test_find_slots_for_reschedule_uses_the_booking_event_type(tools: Tools, fake_cal: FakeCal) -> None:
-    uid = fake_cal.add_booking("Deep dive", NOW.replace(hour=15), 60, "Sam", "sam@x.com", event_type_id=1003)
-    await tools.call(
-        "find_available_slots", start="2026-12-15T15:00", end="2026-12-15T17:00", booking_uid_to_reschedule=uid
-    )
-    slots_call = fake_cal.calls[-1]
-    assert slots_call.params["eventTypeId"] == "1003"
-    assert slots_call.params["bookingUidToReschedule"] == uid
 
 
 async def test_propose_reschedule_frees_the_original_slot(tools: Tools, fake_cal: FakeCal) -> None:

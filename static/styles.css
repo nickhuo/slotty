@@ -218,7 +218,10 @@ button {
 
 @starting-style {
   .message,
-  .card {
+  .card,
+  .offer,
+  .choice,
+  .agenda {
     opacity: 0;
     transform: translateY(6px);
   }
@@ -234,7 +237,10 @@ button {
 .message.user + .message.assistant,
 .message.assistant + .message.user,
 .card + .message,
-.message + .card {
+.message + .card,
+.message + .offer,
+.message + .choice,
+.message + .agenda {
   margin-top: 10px;
 }
 
@@ -311,6 +317,84 @@ button {
   transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out);
 }
 
+.card-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  text-wrap: pretty;
+}
+
+.card-facts {
+  display: grid;
+  gap: 4px;
+  margin: 10px 0 0;
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.card-facts div {
+  display: grid;
+  grid-template-columns: 4.5rem 1fr;
+  gap: 8px;
+}
+
+.card-facts dt {
+  color: var(--secondary-label);
+}
+
+.card-facts dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.attendee {
+  margin-top: 12px;
+}
+
+.picker-label {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--secondary-label);
+}
+
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.chip {
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 18px;
+  background: var(--fill);
+  font-size: 15px;
+}
+
+.chip[aria-pressed="true"] {
+  background: var(--blue);
+  color: #ffffff;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: 1fr 1.4fr;
+  gap: 6px;
+}
+
+.fields input {
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0.5px solid var(--separator);
+  border-radius: 10px;
+  background: var(--background);
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+}
+
 .card-label {
   margin: 0 0 4px;
   font-size: 13px;
@@ -329,10 +413,14 @@ button {
 }
 
 .card-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
   margin-top: 14px;
+}
+
+.card-actions .confirm {
+  flex: 1;
 }
 
 .card-actions button {
@@ -356,9 +444,213 @@ button {
   color: #ffffff;
 }
 
-.decline {
+.confirm.destructive {
+  background: var(--red);
+}
+
+.link {
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--blue);
+  font-weight: 500 !important;
+}
+
+.undo {
+  margin-top: 8px;
+  min-height: 36px;
+  padding: 6px 14px;
+  border-radius: 18px;
   background: var(--fill);
   color: var(--blue);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.offer,
+.choice,
+.agenda {
+  align-self: stretch;
+  margin: 4px 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out);
+}
+
+.offer.stale {
+  opacity: 0.55;
+}
+
+.offer-heading {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 600;
+  text-wrap: pretty;
+}
+
+.offer-note {
+  margin: -4px 0 10px;
+  font-size: 13px;
+  color: var(--secondary-label);
+}
+
+.slots {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr));
+  gap: 8px;
+}
+
+.slot {
+  min-height: 56px;
+  padding: 8px 12px;
+  display: grid;
+  gap: 2px;
+  border-radius: 12px;
+  background: var(--fill);
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+  transition: transform 160ms var(--ease-out), background-color 160ms ease;
+}
+
+.slot-day {
+  font-size: 13px;
+  color: var(--secondary-label);
+}
+
+.slot-clock {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--blue);
+}
+
+.slot[aria-pressed="true"] {
+  background: var(--blue);
+}
+
+.slot[aria-pressed="true"] .slot-day,
+.slot[aria-pressed="true"] .slot-clock {
+  color: #ffffff;
+}
+
+.slot:active,
+.booking:active,
+.small:active,
+.chip:active,
+.undo:active {
+  transform: scale(0.97);
+}
+
+.slot:disabled,
+.booking:disabled,
+.small:disabled,
+.chip:disabled,
+.undo:disabled,
+.copy:disabled {
+  cursor: default;
+}
+
+.offer-footer {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.offer-defaults {
+  margin: 0;
+  font-size: 13px;
+  color: var(--secondary-label);
+  text-wrap: pretty;
+}
+
+.copy {
+  flex: none;
+  margin-left: auto;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: 16px;
+  background: var(--fill);
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.choice {
+  display: grid;
+  gap: 8px;
+}
+
+.choice .offer-heading,
+.agenda .offer-heading {
+  margin-bottom: 2px;
+}
+
+.booking {
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--fill);
+  text-align: left;
+  transition: transform 160ms var(--ease-out), background-color 160ms ease;
+}
+
+.booking-line {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.booking-time {
+  font-size: 13px;
+  color: var(--secondary-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.booking-title {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.booking-who {
+  font-size: 13px;
+  color: var(--secondary-label);
+}
+
+.agenda-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 0.5px solid var(--separator);
+}
+
+.agenda-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.small {
+  min-height: 36px;
+  padding: 6px 12px;
+  border-radius: 18px;
+  background: var(--fill);
+  color: var(--blue);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.small.destructive {
+  color: var(--red);
+}
+
+.agenda-empty {
+  margin: 4px 0 0;
+  color: var(--secondary-label);
+  font-size: 15px;
 }
 
 .card-result {
@@ -437,7 +729,12 @@ button {
 
 @media (hover: hover) and (pointer: fine) {
   .suggestion:hover,
-  .decline:hover {
+  .slot:not(:disabled):not([aria-pressed="true"]):hover,
+  .booking:hover,
+  .small:hover,
+  .chip:not([aria-pressed="true"]):hover,
+  .copy:hover,
+  .undo:hover {
     background: var(--fill-pressed);
   }
 
@@ -448,13 +745,19 @@ button {
 
 @media (prefers-reduced-motion: reduce) {
   .message,
-  .card {
+  .card,
+  .offer,
+  .choice,
+  .agenda {
     transition: opacity 200ms ease;
   }
 
   @starting-style {
     .message,
-    .card {
+    .card,
+    .offer,
+    .choice,
+    .agenda {
       transform: none;
     }
   }

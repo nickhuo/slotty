@@ -8,10 +8,12 @@ import asyncpg
 import pytest
 import respx
 
+import slotty.chat
 from slotty.calcom import CalClient
 from slotty.config import Settings
 from slotty.db import ConversationRepository, PostgresSessionStore, create_pool
 from tests.fake_cal import BASE_URL, FakeCal, mount
+from tests.scripted import Harness, ScriptedAgent
 
 TIMEZONE = ZoneInfo("America/Los_Angeles")
 NOW = datetime(2026, 12, 15, 10, 0, tzinfo=TIMEZONE)
@@ -54,9 +56,24 @@ async def pool() -> AsyncIterator[asyncpg.Pool]:
 
 @pytest.fixture
 def repo(pool: asyncpg.Pool) -> ConversationRepository:
-    return ConversationRepository(pool)
+    return ConversationRepository(pool, user_key=f"test-{uuid4().hex}")
 
 
 @pytest.fixture
 def session_store(pool: asyncpg.Pool) -> PostgresSessionStore:
     return PostgresSessionStore(pool)
+
+
+@pytest.fixture
+def harness(
+    monkeypatch: pytest.MonkeyPatch,
+    repo: ConversationRepository,
+    session_store: PostgresSessionStore,
+    cal: CalClient,
+    settings: Settings,
+    fake_cal: FakeCal,
+) -> Harness:
+    agent = ScriptedAgent()
+    monkeypatch.setattr(slotty.chat, "build_options", agent.build_options)
+    monkeypatch.setattr(slotty.chat, "stream_agent", agent.stream)
+    return Harness(agent, repo, session_store, cal, settings, fake_cal, NOW)

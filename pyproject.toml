@@ -1,0 +1,44 @@
+[project]
+name = "slotty"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "asyncpg>=0.32.0",
+    "claude-agent-sdk>=0.2.193",
+    "fastapi>=0.168.0",
+    "httpx>=0.29.0",
+    "pydantic-settings>=2.16.4",
+]
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+    "respx>=0.23.1",
+    "ruff>=0.17.7",
+    "uvicorn[standard]>=0.56.0",
+]
+
+[tool.vercel]
+entrypoint = "slotty.web:app"
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001"]
+
+[tool.pyright]
+pythonVersion = "3.13"
+include = ["slotty", "tests"]
+typeCheckingMode = "standard"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+markers = ["conversation: scripted conversations against the real model (needs Claude credentials)"]
+addopts = "-m 'not conversation'"

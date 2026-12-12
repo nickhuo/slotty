@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)" />
+    <title>Slotty</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='22' fill='%23007aff'/><rect x='24' y='30' width='52' height='46' rx='8' fill='none' stroke='white' stroke-width='7'/><path d='M24 45h52M38 22v14M62 22v14' stroke='white' stroke-width='7' stroke-linecap='round'/></svg>" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header class="bar">
+      <div class="bar-inner">
+        <div class="title">
+          <h1>Slotty</h1>
+          <p id="timezone" class="subtitle">Your cal.com assistant</p>
+        </div>
+        <button id="new-chat" class="icon-button" type="button" aria-label="New conversation" title="New conversation">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        </button>
+      </div>
+    </header>
+
+    <main id="thread" class="thread" aria-live="polite">
+      <section id="empty" class="empty">
+        <h2>What should we schedule?</h2>
+        <p>Ask in plain words. Nothing is booked, moved, or cancelled until you confirm.</p>
+        <div class="suggestions">
+          <button type="button" class="suggestion">What's on my calendar tomorrow?</button>
+          <button type="button" class="suggestion">Book a 30-min intro with a candidate Thursday afternoon</button>
+          <button type="button" class="suggestion">Move my 3pm to later today</button>
+          <button type="button" class="suggestion">Cancel my call with Alex</button>
+        </div>
+      </section>
+    </main>
+
+    <footer class="composer-bar">
+      <form id="composer" class="composer">
+        <label for="input" class="visually-hidden">Message</label>
+        <textarea id="input" rows="1" placeholder="Message Slotty" autocomplete="off" enterkeyhint="send"></textarea>
+        <button id="send" class="send" type="submit" aria-label="Send" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6" /></svg>
+        </button>
+      </form>
+    </footer>
+  </body>
+</html>

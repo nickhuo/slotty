@@ -1,0 +1,470 @@
+:root {
+  --blue: #007aff;
+  --green: #34c759;
+  --red: #ff3b30;
+  --label: #000000;
+  --secondary-label: rgba(60, 60, 67, 0.6);
+  --tertiary-label: rgba(60, 60, 67, 0.3);
+  --background: #ffffff;
+  --grouped-background: #f2f2f7;
+  --fill: rgba(120, 120, 128, 0.12);
+  --fill-pressed: rgba(120, 120, 128, 0.2);
+  --bubble: #e9e9eb;
+  --separator: rgba(60, 60, 67, 0.29);
+  --material: rgba(249, 249, 249, 0.78);
+  --card: #ffffff;
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --column: 44rem;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", system-ui, sans-serif;
+  font-size: 17px;
+  line-height: 1.41;
+  letter-spacing: -0.024em;
+  color: var(--label);
+  background: var(--grouped-background);
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --blue: #0a84ff;
+    --green: #30d158;
+    --red: #ff453a;
+    --label: #ffffff;
+    --secondary-label: rgba(235, 235, 245, 0.6);
+    --tertiary-label: rgba(235, 235, 245, 0.3);
+    --background: #000000;
+    --grouped-background: #000000;
+    --fill: rgba(118, 118, 128, 0.24);
+    --fill-pressed: rgba(118, 118, 128, 0.36);
+    --bubble: #262628;
+    --separator: rgba(84, 84, 88, 0.65);
+    --material: rgba(22, 22, 24, 0.72);
+    --card: #1c1c1e;
+    --shadow: none;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+
+button,
+textarea {
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+  border: 0;
+  background: none;
+  touch-action: manipulation;
+}
+
+:focus-visible {
+  outline: 3px solid color-mix(in srgb, var(--blue) 55%, transparent);
+  outline-offset: 2px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.bar,
+.composer-bar {
+  position: sticky;
+  z-index: 1;
+  background: var(--material);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+}
+
+.bar {
+  top: 0;
+  border-bottom: 0.5px solid var(--separator);
+  padding-top: env(safe-area-inset-top);
+}
+
+.bar-inner {
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 8px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.title h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.subtitle {
+  margin: 0;
+  font-size: 13px;
+  letter-spacing: -0.006em;
+  color: var(--secondary-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.icon-button {
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  color: var(--blue);
+  transition: transform 160ms var(--ease-out), background-color 160ms ease;
+}
+
+.icon-button svg,
+.send svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-button:active {
+  transform: scale(0.94);
+  background: var(--fill);
+}
+
+.thread {
+  flex: 1;
+  width: 100%;
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 20px 16px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.empty {
+  margin: auto 0;
+  padding: 32px 4px;
+  text-align: center;
+}
+
+.empty h2 {
+  margin: 0 0 8px;
+  font-size: 28px;
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.empty p {
+  margin: 0 auto 28px;
+  max-width: 26rem;
+  color: var(--secondary-label);
+  font-size: 15px;
+  text-wrap: pretty;
+}
+
+.suggestions {
+  display: grid;
+  gap: 8px;
+  max-width: 28rem;
+  margin: 0 auto;
+}
+
+.suggestion {
+  min-height: 44px;
+  padding: 11px 16px;
+  border-radius: 12px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  text-align: left;
+  font-size: 15px;
+  transition: transform 160ms var(--ease-out), background-color 160ms ease;
+}
+
+.suggestion:active {
+  transform: scale(0.98);
+  background: var(--fill-pressed);
+}
+
+.message {
+  max-width: 85%;
+  padding: 8px 14px;
+  border-radius: 19px;
+  overflow-wrap: anywhere;
+  transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out);
+}
+
+@starting-style {
+  .message,
+  .card {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+.message.user {
+  align-self: flex-end;
+  background: var(--blue);
+  color: #ffffff;
+  white-space: pre-wrap;
+}
+
+.message.user + .message.assistant,
+.message.assistant + .message.user,
+.card + .message,
+.message + .card {
+  margin-top: 10px;
+}
+
+.message.assistant {
+  align-self: flex-start;
+  background: var(--bubble);
+}
+
+.message.assistant:empty {
+  display: none;
+}
+
+.message.assistant p,
+.message.assistant ul,
+.message.assistant ol {
+  margin: 0;
+}
+
+.message.assistant p + p,
+.message.assistant p + ul,
+.message.assistant ul + p,
+.message.assistant p + ol,
+.message.assistant ol + p {
+  margin-top: 8px;
+}
+
+.message.assistant ul,
+.message.assistant ol {
+  padding-left: 1.2em;
+}
+
+.message.assistant li + li {
+  margin-top: 2px;
+}
+
+.message.error {
+  align-self: center;
+  max-width: 100%;
+  background: none;
+  color: var(--red);
+  font-size: 13px;
+  text-align: center;
+}
+
+.status {
+  align-self: flex-start;
+  padding: 4px 14px;
+  font-size: 13px;
+  color: var(--secondary-label);
+  background: linear-gradient(90deg, var(--secondary-label) 40%, var(--tertiary-label) 50%, var(--secondary-label) 60%)
+    0 0 / 300% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: shimmer 1.6s linear infinite;
+}
+
+@keyframes shimmer {
+  from {
+    background-position: 100% 0;
+  }
+  to {
+    background-position: 0 0;
+  }
+}
+
+.card {
+  align-self: stretch;
+  margin: 4px 0;
+  padding: 16px;
+  border-radius: 16px;
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out);
+}
+
+.card-label {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--secondary-label);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.card-summary {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  text-wrap: pretty;
+}
+
+.card-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.card-actions button {
+  min-height: 44px;
+  border-radius: 12px;
+  font-weight: 600;
+  transition: transform 160ms var(--ease-out), opacity 160ms ease, background-color 160ms ease;
+}
+
+.card-actions button:active {
+  transform: scale(0.97);
+}
+
+.card-actions button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.confirm {
+  background: var(--blue);
+  color: #ffffff;
+}
+
+.decline {
+  background: var(--fill);
+  color: var(--blue);
+}
+
+.card-result {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--secondary-label);
+}
+
+.card-result[data-status="confirmed"] {
+  color: var(--green);
+}
+
+.card-result[data-status="failed"] {
+  color: var(--red);
+}
+
+.composer-bar {
+  bottom: 0;
+  border-top: 0.5px solid var(--separator);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.composer {
+  max-width: var(--column);
+  margin: 0 auto;
+  padding: 8px 12px;
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.composer textarea {
+  flex: 1;
+  min-height: 40px;
+  max-height: 160px;
+  padding: 8px 14px;
+  border: 0.5px solid var(--separator);
+  border-radius: 20px;
+  background: var(--background);
+  resize: none;
+  field-sizing: content;
+  outline: none;
+  font-size: 17px;
+}
+
+.composer textarea:focus-visible {
+  border-color: var(--blue);
+  outline: none;
+}
+
+.send {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--blue);
+  color: #ffffff;
+  transition: transform 160ms var(--ease-out), opacity 160ms ease;
+}
+
+.send:active {
+  transform: scale(0.92);
+}
+
+.send:disabled {
+  opacity: 0.3;
+  cursor: default;
+  transform: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .suggestion:hover,
+  .decline:hover {
+    background: var(--fill-pressed);
+  }
+
+  .icon-button:hover {
+    background: var(--fill);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message,
+  .card {
+    transition: opacity 200ms ease;
+  }
+
+  @starting-style {
+    .message,
+    .card {
+      transform: none;
+    }
+  }
+
+  .status {
+    animation: none;
+    -webkit-text-fill-color: var(--secondary-label);
+  }
+
+  button:active {
+    transform: none !important;
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "functions": {
+    "slotty/web.py": {
+      "maxDuration": 120,
+      "excludeFiles": "{tests/**,.venv/**,.ruff_cache/**,.pytest_cache/**}"
+    }
+  }
+}

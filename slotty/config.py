@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     slotty_max_turns: int = 12
     slotty_work_dir: str = "/tmp/slotty"
     claude_config_dir: str | None = None
+    anthropic_api_key: str | None = None
 
     @property
     def timezone(self) -> ZoneInfo:

@@ -45,7 +45,7 @@ Open http://localhost:8000. Tables are created on startup.
 | `CAL_API_KEY` | yes | | cal.com API key (Settings → Developer → API keys) |
 | `CAL_EVENT_TYPE_ID` | yes | | Event type used when the request doesn't name one |
 | `USER_TIMEZONE` | no | `America/Los_Angeles` | IANA time zone that relative times are resolved in |
-| `ANTHROPIC_API_KEY` | yes | | Read by the Agent SDK's Claude Code subprocess |
+| `ANTHROPIC_API_KEY` | yes | | Passed to the Agent SDK's Claude Code subprocess. Use a key created inside a Console workspace; a key that isn't scoped to a workspace gets HTTP 400 |
 | `DATABASE_URL` | yes | | Postgres connection string |
 | `SLOTTY_MODEL` | no | `claude-opus-5-5` | Claude model id |
 | `SLOTTY_EFFORT` | no | `low` | `low`, `medium`, `high`, `xhigh`, or `max` |

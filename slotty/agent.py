@@ -85,6 +85,7 @@ def build_options(
         event_type_id=settings.cal_event_type_id,
     )
     config_env = {"CLAUDE_CONFIG_DIR": settings.claude_config_dir} if settings.claude_config_dir else {}
+    key_env = {"ANTHROPIC_API_KEY": settings.anthropic_api_key} if settings.anthropic_api_key else {}
     return ClaudeAgentOptions(
         system_prompt=system_prompt,
         model=settings.slotty_model,
@@ -97,7 +98,7 @@ def build_options(
         max_turns=settings.slotty_max_turns,
         include_partial_messages=True,
         cwd=settings.slotty_work_dir,
-        env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} | config_env,
+        env={"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1"} | config_env | key_env,
         session_store=session_store,
         session_id=None if resume else str(conversation_id),
         resume=str(conversation_id) if resume else None,

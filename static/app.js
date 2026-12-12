@@ -104,6 +104,7 @@ function attendeePicker(card, options, onChange) {
 function proposalCard(actionId, card, isOpen) {
   const section = element("section", "card");
   section.dataset.actionId = actionId;
+  section.dataset.kind = card.kind;
   section.setAttribute("aria-label", "Confirm this change");
   section.append(element("p", "card-label", CARD_LABELS[card.kind]), element("p", "card-title", card.title));
   const facts = element("dl", "card-facts");
@@ -129,13 +130,19 @@ function proposalCard(actionId, card, isOpen) {
   return append(section);
 }
 
-const RESULT_LABELS = { confirmed: "✓ Done", failed: "Didn't go through", declined: "Not confirmed. Nothing changed." };
+const DONE_LABELS = { book: "✓ Booked", cancel: "✓ Cancelled", reschedule: "✓ Moved" };
 
 function cardResult(card, status, text) {
   card.querySelector(".card-result")?.remove();
   const result = element("p", "card-result");
   result.dataset.status = status;
-  result.textContent = status === "failed" ? `${RESULT_LABELS.failed}: ${text}` : status === "confirmed" ? `✓ ${text}` : RESULT_LABELS[status];
+  result.textContent =
+    status === "confirmed"
+      ? DONE_LABELS[card.dataset.kind] ?? "✓ Done"
+      : status === "failed"
+        ? `Didn't go through: ${text}`
+        : "Not now. Nothing changed.";
+  if (status === "confirmed") result.title = text;
   card.append(result);
   return result;
 }
@@ -145,7 +152,11 @@ function undoButton(card, undo) {
   if (remaining <= 0) return;
   const control = button("undo", undo.label, () => send({ pick: { kind: "undo", undo_id: undo.undo_id } }));
   card.append(control);
-  setTimeout(() => control.remove(), remaining);
+  setTimeout(() => {
+    control.classList.add("leaving");
+    control.disabled = true;
+    control.addEventListener("transitionend", () => control.remove(), { once: true });
+  }, remaining);
 }
 
 function resolveCard(actionId, status, text, undo, undoOpen) {
@@ -161,8 +172,10 @@ function undone(actionId, status, text) {
   const card = thread.querySelector(`.card[data-action-id="${actionId}"]`);
   if (!card) return;
   card.querySelector(".undo")?.remove();
-  const line = element("p", "card-result", status === "confirmed" ? `↩ Undone. ${text}` : text);
-  line.dataset.status = status;
+  card.querySelector(".card-result")?.remove();
+  const line = element("p", "card-result", status === "confirmed" ? "↩ Undone" : text);
+  line.dataset.status = status === "confirmed" ? "declined" : status;
+  if (status === "confirmed") line.title = text;
   card.append(line);
 }
 

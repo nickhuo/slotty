@@ -194,9 +194,7 @@ def copy_text(offer: SlotOffer, timezone: ZoneInfo) -> str | None:
         return "\n".join(lines)
 
 
-def offer_event(
-    offer: SlotOffer, timezone: ZoneInfo, now: datetime, defaults: str | None, note: str | None
-) -> ChatEvent:
+def offer_event(offer: SlotOffer, timezone: ZoneInfo, defaults: str | None, note: str | None) -> ChatEvent:
     who = offer.attendee.name if offer.attendee else offer.attendee_name
     subject = (
         f"New time for “{offer.booking.title}”"
@@ -209,7 +207,6 @@ def offer_event(
         subject,
         range_label(offer.query),
         *([time_of_day + plural] if time_of_day else []),
-        f"times in {zone_label(now, timezone)}",
     ]
     view = OfferView(
         offer_id=offer.id,

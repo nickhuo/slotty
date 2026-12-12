@@ -147,7 +147,7 @@ button {
 }
 
 .icon-button:active {
-  transform: scale(0.94);
+  transform: scale(0.95);
   background: var(--fill);
 }
 
@@ -213,7 +213,7 @@ button {
   padding: 8px 14px;
   border-radius: 19px;
   overflow-wrap: anywhere;
-  transition: opacity 250ms var(--ease-out), transform 250ms var(--ease-out);
+  transition: opacity 200ms var(--ease-out), transform 200ms var(--ease-out);
 }
 
 @starting-style {
@@ -449,6 +449,7 @@ button {
 }
 
 .link {
+  transition: opacity 160ms ease;
   min-height: 44px;
   padding: 0 8px;
   color: var(--blue);
@@ -513,6 +514,11 @@ button {
   transition: transform 160ms var(--ease-out), background-color 160ms ease;
 }
 
+.slot-day,
+.slot-clock {
+  transition: color 160ms ease;
+}
+
 .slot-day {
   font-size: 13px;
   color: var(--secondary-label);
@@ -524,6 +530,24 @@ button {
   color: var(--blue);
 }
 
+.offer:not(.stale) .slot {
+  animation: slot-in 200ms var(--ease-out) backwards;
+}
+
+.offer:not(.stale) .slot:nth-child(2) {
+  animation-delay: 40ms;
+}
+
+.offer:not(.stale) .slot:nth-child(3) {
+  animation-delay: 70ms;
+}
+
+@keyframes slot-in {
+  from {
+    opacity: 0;
+  }
+}
+
 .slot[aria-pressed="true"] {
   background: var(--blue);
 }
@@ -533,7 +557,12 @@ button {
   color: #ffffff;
 }
 
+.link:active {
+  opacity: 0.6;
+}
+
 .slot:active,
+.copy:active,
 .booking:active,
 .small:active,
 .chip:active,
@@ -567,6 +596,7 @@ button {
 
 .copy {
   flex: none;
+  transition: transform 160ms var(--ease-out), background-color 160ms ease;
   margin-left: auto;
   min-height: 32px;
   padding: 4px 12px;
@@ -663,6 +693,24 @@ button {
   color: var(--secondary-label);
 }
 
+.card-result,
+.undo {
+  transition: opacity 200ms var(--ease-out), transform 160ms var(--ease-out);
+}
+
+@starting-style {
+  .card-result,
+  .undo {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+.undo.leaving {
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+
 .card-result[data-status="confirmed"] {
   color: var(--green);
 }
@@ -718,7 +766,7 @@ button {
 }
 
 .send:active {
-  transform: scale(0.92);
+  transform: scale(0.95);
 }
 
 .send:disabled {
@@ -757,7 +805,9 @@ button {
     .card,
     .offer,
     .choice,
-    .agenda {
+    .agenda,
+    .card-result,
+    .undo {
       transform: none;
     }
   }

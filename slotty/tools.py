@@ -189,7 +189,7 @@ async def create_offer(context: TurnContext, request: OfferRequest) -> str:
         note = f"Not enough {time_of_day} times, so I added the closest others."
     else:
         note = None
-    context.blocks.append(offer_event(offer, timezone, context.now, defaults_line, note))
+    context.blocks.append(offer_event(offer, timezone, defaults_line, note))
 
     lines = [
         f"The app shows the user {len(slots)} time buttons for {minutes} min "
@@ -205,7 +205,8 @@ async def create_offer(context: TurnContext, request: OfferRequest) -> str:
     elif attendee_name and not attendee and not booking_ref:
         lines.append(f"No past booking gives an email for “{attendee_name}”; the confirm card will ask for it.")
     lines.append(
-        "A tap on a time opens a confirm card. Don't list the times again; reply with at most one short sentence."
+        "The user already sees these times as buttons. End your turn now without writing any text. Write one "
+        "short sentence only if several contacts match the name."
     )
     return "\n".join(lines)
 
@@ -264,7 +265,7 @@ def build_tools(context: TurnContext) -> list[SdkMcpTool[Any]]:
         return (
             f"Proposal recorded; nothing has changed in cal.com yet.{replaced} The app now shows the user "
             f"a confirm card with one button: {proposal.summary} "
-            "Don't restate the details; at most one short sentence."
+            "The user already sees the card. End your turn now without writing any text."
         )
 
     def attendee_names(booking: BookingRef) -> str:

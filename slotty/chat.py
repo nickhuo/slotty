@@ -253,7 +253,7 @@ class Turn:
             state.offer = offer
             self.note(f"The user confirmed “{pending.summary}” but the time had just been taken; new times are shown.")
             yield await self.record(
-                offer_event(offer, self.timezone, self.context.now, None, "That time was just taken. Next open times:")
+                offer_event(offer, self.timezone, None, "That time was just taken. Next open times:")
             )
             return
         except (CalApiError, httpx.HTTPError) as error:
@@ -304,6 +304,8 @@ class Turn:
         try:
             async for event in stream_agent(prompt, options):
                 match event:
+                    case TextDelta(text=text) if self.context.blocks or self.context.proposals:
+                        continue
                     case TextDelta(text=text):
                         reply += text
                         yield ChatEvent(type="text", text=text)

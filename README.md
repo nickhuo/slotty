@@ -47,6 +47,8 @@ Run it against a cal.com account that has at least one past or upcoming booking 
 
 **Reschedule, not cancel and create.** Cancelling and rebooking sends attendees a cancellation, loses the booking's history, and opens a window where the slot can be taken. cal.com's reschedule endpoint moves the booking in one call, and `bookingUidToReschedule` on the slots query counts the meeting's current time as free. Undo after a move is another reschedule back. Undo after a cancel has to book the meeting again, because cal.com can't un-cancel.
 
+**Say it once.** When a turn shows buttons, a timeline, or a card, the server drops the model's trailing text, because the model kept restating what was already on screen. Each time zone label sits on the time it labels, and a finished card says "✓ Booked" or "✓ Moved" instead of repeating its own details. Motion is limited to feedback and continuity: 0.95–0.97 press scale on everything tappable, short ease-out entrances, opacity-only stagger on new slot buttons, and an Undo that fades out faster than it fades in.
+
 **Streaming and loading.** The status line appears the moment you send ("Thinking…"), then names the cal.com call in progress ("Checking your open times…"). Replies stream token by token. Text the model writes before calling a tool is retracted, so its narration doesn't stay on screen.
 
 ## Setup

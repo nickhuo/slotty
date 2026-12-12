@@ -141,7 +141,7 @@ async def test_history_keeps_user_assistant_proposal_and_outcome(harness: Harnes
     await propose_booking(harness)
     await harness.say("yes")
     roles = [message.role for message in await harness.repo.messages(harness.conversation_id)]
-    assert roles == ["user", "assistant", "proposal", "user", "outcome"]
+    assert roles == ["user", "proposal", "user", "outcome"]
 
 
 async def test_narration_before_a_tool_is_retracted_and_not_saved(
@@ -172,3 +172,9 @@ async def test_narration_before_a_tool_is_retracted_and_not_saved(
 def test_book_proposal_without_attendee_asks_on_the_card() -> None:
     assert BOOKING.card.needs_attendee
     assert BOOKING.summary == "Book “30 Min Meeting” on Thu, Dec 17, 2:00–2:30 PM PST?"
+
+
+async def test_text_after_buttons_or_a_card_is_dropped(harness: Harness) -> None:
+    events = await harness.say("find time with dana@lee.com", ("offer_slots", {"attendee_email": "dana@lee.com"}))
+    assert [event.type for event in events] == ["status", "status", "offer", "done"]
+    assert [message.role for message in await harness.repo.messages(harness.conversation_id)] == ["user", "offer"]

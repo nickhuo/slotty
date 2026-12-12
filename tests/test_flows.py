@@ -31,7 +31,7 @@ async def test_demo_find_tap_book_then_move_it_to_thursday(harness: Harness) -> 
         ("Tue, Dec 22", "2:00 PM PST"),
         ("Wed, Dec 23", "2:00 PM PST"),
     ]
-    assert offer.heading == "30 min with Alex Chen · Mon, Dec 21 – Fri, Dec 25 · afternoons · times in PST"
+    assert offer.heading == "30 min with Alex Chen · Mon, Dec 21 – Fri, Dec 25 · afternoons"
     assert offer.defaults is None
     assert offer.copy_text is not None
     assert offer.copy_text.splitlines() == [
@@ -89,7 +89,7 @@ async def test_demo_find_tap_book_then_move_it_to_thursday(harness: Harness) -> 
         f"Last booked or moved: “{booked.title}” with Alex Chen, Mon, Dec 21, 2:00–2:30 PM PST "
         f"(booking_uid {booked.uid})."
     ) in harness.agent.states[-1]
-    assert harness.offer().heading == f"New time for “{booked.title}” · Thu, Dec 24 · times in PST"
+    assert harness.offer().heading == f"New time for “{booked.title}” · Thu, Dec 24"
     assert times(harness) == [
         ("Thu, Dec 24", "1:00 PM PST"),
         ("Thu, Dec 24", "2:00 PM PST"),
@@ -150,13 +150,13 @@ async def test_follow_up_edits_change_the_offer_without_restating(harness: Harne
         ("Thu, Dec 24", "2:00 PM PST"),
         ("Thu, Dec 24", "3:00 PM PST"),
     ]
-    assert harness.offer().heading == "30 min with Alex Chen · Thu, Dec 24 · afternoon · times in PST"
+    assert harness.offer().heading == "30 min with Alex Chen · Thu, Dec 24 · afternoon"
 
     await harness.tap_slot(1)
     await harness.say("make it 45 min", ("offer_slots", {"refine": True, "duration_minutes": 45}))
     assert [event.status for event in harness.of_type("outcome")] == ["declined"]
     assert harness.slot_calls()[-1]["eventTypeId"] == "1002"
-    assert harness.offer().heading == "45 min with Alex Chen · Thu, Dec 24 · afternoon · times in PST"
+    assert harness.offer().heading == "45 min with Alex Chen · Thu, Dec 24 · afternoon"
 
     await harness.tap_slot(0)
     card = harness.proposal().card
@@ -261,7 +261,7 @@ async def test_reschedule_choice_keeps_the_requested_window(harness: Harness) ->
         ),
     )
     await harness.tap_booking(second, "reschedule")
-    assert harness.offer().heading == "New time for “Board prep” · Fri, Dec 18 · morning · times in PST"
+    assert harness.offer().heading == "New time for “Board prep” · Fri, Dec 18 · morning"
     assert all(clock.endswith("AM PST") for _, clock in times(harness))
     assert harness.slot_calls()[-1]["bookingUidToReschedule"] == second
     assert harness.writes() == []
@@ -277,7 +277,7 @@ async def test_ambiguous_dates_resolve_to_stated_dates(harness: Harness) -> None
         "tomorrow afternoon with dana@lee.com",
         ("offer_slots", {"attendee_email": "dana@lee.com", "start_date": "2026-12-16", "time_of_day": "afternoon"}),
     )
-    assert harness.offer().heading == "30 min with dana · Wed, Dec 16 · afternoon · times in PST"
+    assert harness.offer().heading == "30 min with dana · Wed, Dec 16 · afternoon"
     assert times(harness) == [
         ("Wed, Dec 16", "1:00 PM PST"),
         ("Wed, Dec 16", "2:00 PM PST"),
@@ -354,7 +354,7 @@ async def test_agenda_has_reschedule_and_cancel_buttons(harness: Harness) -> Non
     ]
 
     await harness.tap_booking(today, "reschedule")
-    assert harness.offer().heading == "New time for “Sync with Priya” · Wed, Dec 16 – Tue, Dec 22 · times in PST"
+    assert harness.offer().heading == "New time for “Sync with Priya” · Wed, Dec 16 – Tue, Dec 22"
     assert times(harness) == [
         ("Wed, Dec 16", "2:30 PM PST"),
         ("Thu, Dec 17", "3:00 PM PST"),

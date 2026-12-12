@@ -19,6 +19,10 @@ class Settings(BaseSettings):
     slotty_work_dir: str = "/tmp/slotty"
     claude_config_dir: str | None = None
     anthropic_api_key: str | None = None
+    google_client_id: str | None = None
+    google_client_secret: str | None = None
+    google_refresh_token: str | None = None
+    gmail_mcp_url: str = "https://gmailmcp.googleapis.com/mcp/v1self"
 
     @property
     def timezone(self) -> ZoneInfo:

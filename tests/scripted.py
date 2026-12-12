@@ -11,6 +11,7 @@ from slotty.calcom import CalClient
 from slotty.chat import ChatTurn, run_turn
 from slotty.config import Settings
 from slotty.db import ConversationRepository, PostgresSessionStore
+from slotty.gmail import GmailAuth
 from slotty.state import ConversationState
 from slotty.tools import TurnContext, build_tools
 from slotty.ui import ChatEvent, OfferView
@@ -25,6 +26,7 @@ class ScriptedAgent:
     reply: str = "Done."
     prompts: list[str] = field(default_factory=list)
     states: list[str] = field(default_factory=list)
+    gmail_tokens: list[str | None] = field(default_factory=list)
     calls: list[ToolCall] = field(default_factory=list)
     results: list[str] = field(default_factory=list)
     context: TurnContext | None = None
@@ -36,8 +38,10 @@ class ScriptedAgent:
         conversation_id: UUID,
         resume: bool,
         context: TurnContext,
+        gmail_token: str | None,
     ) -> ClaudeAgentOptions:
         self.context = context
+        self.gmail_tokens.append(gmail_token)
         self.states.append(describe_state(context))
         return ClaudeAgentOptions()
 
@@ -64,6 +68,7 @@ class Harness:
     settings: Settings
     fake: FakeCal
     now: datetime
+    gmail: GmailAuth | None = None
     conversation_id: UUID = field(default_factory=uuid4)
     events: list[ChatEvent] = field(default_factory=list)
     latest: dict[str, ChatEvent] = field(default_factory=dict)
@@ -71,7 +76,8 @@ class Harness:
     async def turn(self, **fields: Any) -> list[ChatEvent]:
         turn = ChatTurn.model_validate({"conversation_id": self.conversation_id} | fields)
         self.events = [
-            event async for event in run_turn(turn, self.repo, self.store, self.cal, self.settings, self.now)
+            event
+            async for event in run_turn(turn, self.repo, self.store, self.cal, self.settings, self.gmail, self.now)
         ]
         self.latest |= {event.type: event for event in self.events}
         return self.events

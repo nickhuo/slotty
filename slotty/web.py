@@ -14,6 +14,7 @@ from slotty.calcom import Booking, CalApiError, CalClient
 from slotty.chat import ChatTurn, run_turn
 from slotty.config import get_settings
 from slotty.db import ChatMessage, ConversationRepository, PostgresSessionStore, create_pool
+from slotty.gmail import GmailAuth
 from slotty.suggestions import build_suggestions, suggestion_window
 from slotty.ui import ChatEvent
 
@@ -34,11 +35,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     Path(settings.slotty_work_dir).mkdir(parents=True, exist_ok=True)
     pool = await create_pool(settings.database_url)
     cal = CalClient.from_settings(settings)
+    gmail = GmailAuth.from_settings(settings)
     app.state.repo = ConversationRepository(pool)
     app.state.session_store = PostgresSessionStore(pool)
     app.state.cal = cal
+    app.state.gmail = gmail
     yield
     await cal.http.aclose()
+    if gmail:
+        await gmail.http.aclose()
     await pool.close()
 
 
@@ -54,6 +59,7 @@ async def chat(turn: ChatTurn, request: Request) -> AsyncIterator[ChatEvent]:
         request.app.state.session_store,
         request.app.state.cal,
         settings,
+        request.app.state.gmail,
         datetime.now(settings.timezone),
     ):
         yield event

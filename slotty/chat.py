@@ -1,3 +1,4 @@
+import logging
 import re
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import aclosing
@@ -27,10 +28,12 @@ from slotty.calcom import INACTIVE_STATUSES, CalApiError, CalClient
 from slotty.clock import format_moment
 from slotty.config import Settings
 from slotty.db import ChatMessage, ConversationRepository, PendingAction
+from slotty.gmail import GmailAuth
 from slotty.offers import OfferRequest, retry_request, show_offer
 from slotty.state import TurnContext, Undo
 from slotty.ui import ChatEvent, UndoView
 
+logger = logging.getLogger(__name__)
 TOOL_LABELS = {
     "list_bookings": "Checking your bookings",
     "list_event_types": "Looking up your meeting types",
@@ -41,6 +44,9 @@ TOOL_LABELS = {
     "offer_bookings": "Finding the matching meetings",
     "show_agenda": "Loading your schedule",
     "save_preferences": "Saving your preferences",
+    "search_threads": "Searching your email",
+    "get_thread": "Reading the email",
+    "get_message": "Reading the email",
 }
 UNDO_WINDOW = timedelta(seconds=30)
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -82,10 +88,12 @@ class Turn:
         repo: ConversationRepository,
         session_store: SessionStore,
         settings: Settings,
+        gmail: GmailAuth | None,
         context: TurnContext,
         resume: bool,
     ) -> None:
         self.turn, self.repo, self.session_store, self.settings = turn, repo, session_store, settings
+        self.gmail = gmail
         self.context, self.resume = context, resume
         self.conversation_id = turn.conversation_id
         self.timezone = context.timezone
@@ -271,7 +279,18 @@ class Turn:
         if notes:
             prompt = "[Slotty] Since your last reply:\n" + "\n".join(f"- {note}" for note in notes) + f"\n\n{prompt}"
             self.context.state.notes = []
-        options = build_options(self.settings, self.session_store, self.conversation_id, self.resume, self.context)
+        gmail_token: str | None
+        if self.gmail:
+            try:
+                gmail_token = await self.gmail.token()
+            except httpx.HTTPError as error:
+                logger.warning(f"Gmail token refresh failed, continuing without Gmail: {error}")
+                gmail_token = None
+        else:
+            gmail_token = None
+        options = build_options(
+            self.settings, self.session_store, self.conversation_id, self.resume, self.context, gmail_token
+        )
         reply = ""
         flushed = 0
         proposal_event: ChatEvent | None = None
@@ -348,6 +367,7 @@ async def run_turn(
     session_store: SessionStore,
     cal: CalClient,
     settings: Settings,
+    gmail: GmailAuth | None,
     now: datetime,
 ) -> AsyncIterator[ChatEvent]:
     conversation_id = turn.conversation_id
@@ -368,7 +388,7 @@ async def run_turn(
     else:
         assert turn.decision is not None or turn.pick is not None, "a turn needs a message, a decision or a pick"
     try:
-        async with aclosing(Turn(turn, repo, session_store, settings, context, resume).run(pending)) as events:
+        async with aclosing(Turn(turn, repo, session_store, settings, gmail, context, resume).run(pending)) as events:
             async for event in events:
                 yield event
     finally:

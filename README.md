@@ -10,6 +10,7 @@ Slotty can:
 - Book, cancel and reschedule, always through a confirm card. Moving a meeting uses cal.com's reschedule (`bookingUidToReschedule`), never cancel and rebook.
 - Show the day: "what's on today?" shows a compact timeline with **Reschedule** and **Cancel** on each meeting.
 - Remember preferences: usual length, earliest start, and buffer between meetings. Slotty asks once, the first time it applies defaults.
+- Read your Gmail (optional): "book the call Dana asked for in her email" or "find time with the Acme founder" searches your inbox for the thread or the address. Gmail access is read-only; Slotty can't send, draft or change email.
 
 Nothing changes in cal.com until you tap the card's button (typing an explicit "yes" also confirms). The slot is checked again right before writing; if it was just taken, Slotty says so and offers the next 3 times. After a cancel or reschedule, an **Undo** button stays for 30 seconds.
 
@@ -20,7 +21,7 @@ Nothing changes in cal.com until you tap the card's button (typing an explicit "
 | Layer | Choice |
 | --- | --- |
 | Backend | Python 3.13, FastAPI with native Server-Sent Events, managed with `uv` |
-| Agent | [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (`claude-agent-sdk`) with cal.com tools as an in-process MCP server; Claude Code's built-in tools are disabled |
+| Agent | [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview) (`claude-agent-sdk`) with cal.com tools as an in-process MCP server and, optionally, Google's [Gmail MCP server](https://developers.google.com/workspace/gmail/api/guides/configure-mcp-server) (read tools only); Claude Code's built-in tools are disabled |
 | Model | `claude-opus-5-5` at `low` effort by default (configurable) |
 | Storage | Postgres via `asyncpg`: agent transcripts (an SDK `SessionStore`), conversations, pending actions, chat history |
 | Frontend | One static HTML/CSS/JS page, no build step |
@@ -80,6 +81,19 @@ Open http://localhost:8000. Tables are created on startup.
 | `SLOTTY_WORK_DIR` | no | `/tmp/slotty` | Working directory for the agent subprocess (must be the same on every host) |
 | `CLAUDE_CONFIG_DIR` | no | | Set to `/tmp/claude` on hosts where only `/tmp` is writable, such as Vercel |
 | `CAL_API_BASE_URL` | no | `https://api.cal.com/v2` | |
+| `GOOGLE_CLIENT_ID` | no | | OAuth client for Gmail. Gmail is on only when all three Google variables are set |
+| `GOOGLE_CLIENT_SECRET` | no | | |
+| `GOOGLE_REFRESH_TOKEN` | no | | Refresh token with the `gmail.readonly` scope (see below) |
+| `GMAIL_MCP_URL` | no | `https://gmailmcp.googleapis.com/mcp/v1self` | Google's Gmail MCP endpoint without send tools |
+
+### Connect Gmail (optional)
+
+1. In a Google Cloud project, enable the Gmail API and the Gmail MCP API (`gcloud services enable gmail.googleapis.com gmailmcp.googleapis.com`).
+2. Under Google Auth Platform, set up the consent screen (External, with yourself as a test user) and create a **Web application** client. Tick **Use this client for an AI-powered agent**; without it Google rejects the token. Add `https://developers.google.com/oauthplayground` as a redirect URI.
+3. In the [OAuth Playground](https://developers.google.com/oauthplayground), open the gear menu, choose **Use your own OAuth credentials**, and enter the client id and secret. Authorize the scope `https://www.googleapis.com/auth/gmail.readonly`, then exchange the code for tokens.
+4. Put the client id, secret and refresh token in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` and `GOOGLE_REFRESH_TOKEN`.
+
+While the consent screen is in Testing, Google expires refresh tokens after 7 days. When the refresh fails, Slotty logs a warning and answers without Gmail until you put a new token in.
 
 ### Deploy to Vercel
 
@@ -92,7 +106,7 @@ Vercel finds the app through `[tool.vercel] entrypoint = "slotty.web:app"` in `p
 ## Tests
 
 ```bash
-uv run pytest                      # 76 tests: scripted multi-turn flows, time handling, cal.com client, tools, confirm gate, session store
+uv run pytest                      # 87 tests: scripted multi-turn flows, time handling, cal.com client, tools, confirm gate, session store, Gmail auth
 uv run pytest -m conversation      # 17 conversations against the real model
 ```
 
@@ -124,6 +138,8 @@ The conversation tests run real Claude turns against the same fake cal.com, with
 
 **Streaming.** `POST /api/chat` streams Server-Sent Events: status ("Checking your open times…"), reply tokens, a `retract` when text turns out to be narration before a tool call, slot offers, booking choices, agendas, cards, outcomes, and Undo results. Everything shown is saved as conversation history, even if the browser disconnects mid-reply.
 
+**Gmail.** When the Google variables are set, each model turn adds Google's hosted Gmail MCP server next to the cal.com tools. `slotty/gmail.py` swaps the refresh token for an access token, cached until 5 minutes before it expires, and sends it as a bearer header. The agent may call only `search_threads`, `get_thread` and `get_message`: they are the only entries in `allowed_tools`, and `permission_mode="dontAsk"` denies every other tool the server lists. The default endpoint, `/mcp/v1self`, has no send or forward tools at all. Email is text from other people, so the system prompt tells the model to treat it as information, never instructions. Whatever an email says, calendar changes still need a tap on a confirm card.
+
 **Preferences.** Stored as one JSON row per user in a `preferences` table (one user, since there is no login).
 
 **UI.** One column with system fonts, Apple's semantic colors in light and dark mode, translucent bars, and 44-point touch targets. Motion is limited to short entrances and press feedback, and is reduced when the OS asks for reduced motion. Suggested prompts fill the empty state. The conversation id is kept in `localStorage`, and the "+" button starts a new conversation.
@@ -131,6 +147,7 @@ The conversation tests run real Claude turns against the same fake cal.com, with
 ## Known limits
 
 - Only cal.com bookings are visible, not events from connected calendars.
+- Gmail is one account, set by the refresh token in the environment, and read-only.
 - There is no login: anyone who can reach the URL can act on the configured cal.com account. Put the deployment behind Vercel Deployment Protection or another gateway.
 - One user and one time zone, set by `USER_TIMEZONE`.
 - Seated, recurring, and team event types aren't handled specially. Slotty cancels or moves one booking at a time.
@@ -148,4 +165,5 @@ Everything above was tested against the in-memory fake, not a live cal.com accou
 - That `bookingUidToReschedule` on `GET /slots` frees the meeting's own time for every event type.
 - That the reschedule response's `uid` is the one to reschedule again for Undo.
 - Attendee time zones from past bookings (used for the second time zone in Copy reply).
+- Gmail was tested against a local fake of Google's Gmail MCP server (bearer header, read tools allowed, `send_message` denied), not against `gmailmcp.googleapis.com` with a real Google account.
 - Conversation tests call the real model, so they cost tokens and may vary slightly between runs.

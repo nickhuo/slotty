@@ -33,7 +33,9 @@ class Conversation:
 
     async def turn(self, **fields: Any) -> str:
         turn = ChatTurn.model_validate({"conversation_id": self.conversation_id} | fields)
-        self.events = [event async for event in run_turn(turn, self.repo, self.store, self.cal, self.settings, NOW)]
+        self.events = [
+            event async for event in run_turn(turn, self.repo, self.store, self.cal, self.settings, None, NOW)
+        ]
         assert [event for event in self.events if event.type == "error"] == []
         return "".join(event.text for event in self.events if event.type == "text")
 

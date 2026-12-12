@@ -235,6 +235,12 @@ class ConversationRepository:
         )
         return [ChatMessage(role=row["role"], body=json.loads(row["body"])) for row in rows]
 
+    async def recent_user_messages(self, limit: int = 200) -> list[str]:
+        rows = await self.pool.fetch(
+            "SELECT body->>'text' AS text FROM chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT $1", limit
+        )
+        return [row["text"] for row in rows if row["text"]]
+
     async def state(self, conversation_id: UUID) -> ConversationState:
         body = await self.pool.fetchval("SELECT state FROM conversations WHERE id = $1", conversation_id)
         return ConversationState.model_validate_json(body) if body else ConversationState()

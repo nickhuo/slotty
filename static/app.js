@@ -414,8 +414,13 @@ input.addEventListener("keydown", (event) => {
   }
 });
 
-for (const suggestion of document.querySelectorAll(".suggestion")) {
-  suggestion.addEventListener("click", () => send({ message: suggestion.textContent }));
+async function loadSuggestions() {
+  const response = await fetch("/api/suggestions");
+  if (!response.ok) return;
+  const suggestions = await response.json();
+  document.querySelector("#suggestions").replaceChildren(
+    ...suggestions.map((text) => button("suggestion", text, () => send({ message: text }))),
+  );
 }
 
 document.querySelector("#new-chat").addEventListener("click", () => {
@@ -423,8 +428,10 @@ document.querySelector("#new-chat").addEventListener("click", () => {
   conversationId = startConversation();
   for (const node of [...thread.children]) if (node !== empty) node.remove();
   empty.hidden = false;
+  loadSuggestions();
   input.focus();
 });
 
 loadHistory();
+loadSuggestions();
 input.focus();

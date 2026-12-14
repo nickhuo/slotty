@@ -1,4 +1,6 @@
 import json
+from collections.abc import Awaitable, Callable
+from datetime import datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
@@ -14,6 +16,7 @@ from claude_agent_sdk import (
 from pydantic import BaseModel, TypeAdapter
 
 from slotty.actions import Action, Card, Proposal
+from slotty.oauth import Tokens
 from slotty.state import ConversationState, Preferences
 
 SCHEMA = """
@@ -60,6 +63,16 @@ CREATE TABLE IF NOT EXISTS preferences (
   user_key text PRIMARY KEY,
   body     jsonb NOT NULL
 );
+CREATE TABLE IF NOT EXISTS connections (
+  id               uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  access_token     text NOT NULL,
+  refresh_token    text NOT NULL,
+  expires_at       timestamptz NOT NULL,
+  event_type_id    integer,
+  event_type_title text,
+  created_at       timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_key text;
 """
 
 ActionStatus = Literal["pending", "confirmed", "declined", "failed", "superseded"]
@@ -72,6 +85,15 @@ class PendingAction(BaseModel):
     action: Action
     summary: str
     card: Card
+
+
+class Connection(BaseModel):
+    id: UUID
+    access_token: str
+    refresh_token: str
+    expires_at: datetime
+    event_type_id: int | None
+    event_type_title: str | None
 
 
 class ChatMessage(BaseModel):
@@ -157,13 +179,80 @@ class PostgresSessionStore(SessionStore):
         return [row["subpath"] for row in rows]
 
 
+CONNECTION_COLUMNS = "id, access_token, refresh_token, expires_at, event_type_id, event_type_title"
+
+
+class ConnectionRepository:
+    def __init__(self, pool: asyncpg.Pool) -> None:
+        self.pool = pool
+
+    async def create(self, tokens: Tokens, now: datetime) -> Connection:
+        row = await self.pool.fetchrow(
+            f"""
+            INSERT INTO connections (access_token, refresh_token, expires_at) VALUES ($1, $2, $3)
+            RETURNING {CONNECTION_COLUMNS}
+            """,
+            tokens.access_token,
+            tokens.refresh_token,
+            tokens.expires_at(now),
+        )
+        return Connection.model_validate(dict(row))
+
+    async def find_fresh(
+        self, connection_id: UUID, now: datetime, refresh: Callable[[str], Awaitable[Tokens]]
+    ) -> Connection | None:
+        async with self.pool.acquire() as db, db.transaction():
+            row = await db.fetchrow(
+                f"SELECT {CONNECTION_COLUMNS} FROM connections WHERE id = $1 FOR UPDATE", connection_id
+            )
+            if row is None:
+                return None
+            elif row["expires_at"] > now + timedelta(minutes=1):
+                return Connection.model_validate(dict(row))
+            else:
+                tokens = await refresh(row["refresh_token"])
+                updated = await db.fetchrow(
+                    f"""
+                    UPDATE connections SET access_token = $2, refresh_token = $3, expires_at = $4 WHERE id = $1
+                    RETURNING {CONNECTION_COLUMNS}
+                    """,
+                    connection_id,
+                    tokens.access_token,
+                    tokens.refresh_token,
+                    tokens.expires_at(now),
+                )
+                return Connection.model_validate(dict(updated))
+
+    async def set_event_type(self, connection_id: UUID, event_type_id: int, event_type_title: str) -> None:
+        await self.pool.execute(
+            "UPDATE connections SET event_type_id = $2, event_type_title = $3 WHERE id = $1",
+            connection_id,
+            event_type_id,
+            event_type_title,
+        )
+
+    async def delete(self, connection_id: UUID) -> None:
+        await self.pool.execute("DELETE FROM connections WHERE id = $1", connection_id)
+
+
 class ConversationRepository:
-    def __init__(self, pool: asyncpg.Pool, user_key: str = "owner") -> None:
+    def __init__(self, pool: asyncpg.Pool, user_key: str) -> None:
         self.pool = pool
         self.user_key = user_key
 
+    async def belongs_to_someone_else(self, conversation_id: UUID) -> bool:
+        return await self.pool.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM conversations WHERE id = $1 AND user_key IS DISTINCT FROM $2)",
+            conversation_id,
+            self.user_key,
+        )
+
     async def ensure(self, conversation_id: UUID) -> bool:
-        await self.pool.execute("INSERT INTO conversations (id) VALUES ($1) ON CONFLICT DO NOTHING", conversation_id)
+        await self.pool.execute(
+            "INSERT INTO conversations (id, user_key) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+            conversation_id,
+            self.user_key,
+        )
         return await self.pool.fetchval(
             "SELECT EXISTS (SELECT 1 FROM claude_session_store WHERE session_id = $1 AND subpath = '')",
             str(conversation_id),
@@ -237,7 +326,13 @@ class ConversationRepository:
 
     async def recent_user_messages(self, limit: int = 200) -> list[str]:
         rows = await self.pool.fetch(
-            "SELECT body->>'text' AS text FROM chat_messages WHERE role = 'user' ORDER BY id DESC LIMIT $1", limit
+            """
+            SELECT m.body->>'text' AS text FROM chat_messages m JOIN conversations c ON c.id = m.conversation_id
+            WHERE m.role = 'user' AND c.user_key = $1
+            ORDER BY m.id DESC LIMIT $2
+            """,
+            self.user_key,
+            limit,
         )
         return [row["text"] for row in rows if row["text"]]
 

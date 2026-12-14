@@ -347,6 +347,7 @@ async def run_turn(
     repo: ConversationRepository,
     session_store: SessionStore,
     cal: CalClient,
+    default_event_type_id: int,
     settings: Settings,
     now: datetime,
 ) -> AsyncIterator[ChatEvent]:
@@ -355,7 +356,7 @@ async def run_turn(
     context = TurnContext(
         cal=cal,
         timezone=settings.timezone,
-        default_event_type_id=settings.cal_event_type_id,
+        default_event_type_id=default_event_type_id,
         now=now,
         state=await repo.state(conversation_id),
         preferences=await repo.preferences(),

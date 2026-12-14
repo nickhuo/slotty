@@ -8,6 +8,11 @@ import httpx
 import respx
 
 BASE_URL = "https://cal.test/v2"
+API_KEY = "test-key"
+CLIENT_ID = "slotty-client"
+CLIENT_SECRET = "slotty-secret"
+AUTH_CODE = "good-code"
+REDIRECT_URI = "http://slotty.test/api/oauth/callback"
 HOST_TIMEZONE = ZoneInfo("America/Los_Angeles")
 EVENT_TYPES = [
     {"id": 1001, "title": "30 Min Meeting", "slug": "30min", "lengthInMinutes": 30, "hidden": False},
@@ -32,6 +37,8 @@ class FakeCal:
     calls: list[RecordedCall] = field(default_factory=list)
     fail_next_write: tuple[int, str] | None = None
     counter: int = 0
+    refresh_token: str | None = None
+    token_grants: list[dict[str, object]] = field(default_factory=list)
 
     def add_booking(
         self, title: str, start: datetime, minutes: int, attendee: str, email: str, event_type_id: int = 1001
@@ -87,8 +94,12 @@ class FakeCal:
         path = request.url.path.removeprefix("/v2")
         params = dict(request.url.params)
         body = json.loads(request.content) if request.content else None
+        if path == "/auth/oauth2/token":
+            assert body is not None
+            return self.token(body)
         self.calls.append(RecordedCall(request.method, path, request.headers["cal-api-version"], params, body))
-        assert request.headers["authorization"] == "Bearer test-key"
+        if request.headers["authorization"] != f"Bearer {API_KEY}":
+            return httpx.Response(401, json={"status": "error", "error": {"message": "Invalid API Key"}})
         match request.method, path.strip("/").split("/"):
             case "GET", ["bookings"]:
                 return self.list_bookings(params)
@@ -110,6 +121,37 @@ class FakeCal:
                 )
             case _:
                 return httpx.Response(404, json={"status": "error", "error": {"message": f"no route {path}"}})
+
+    def token(self, body: dict[str, object]) -> httpx.Response:
+        self.token_grants.append(body)
+        if (body.get("client_id"), body.get("client_secret")) != (CLIENT_ID, CLIENT_SECRET):
+            return httpx.Response(
+                401, json={"error": "invalid_client", "error_description": "invalid_client_credentials"}
+            )
+        match body.get("grant_type"):
+            case "authorization_code" if (body.get("code"), body.get("redirect_uri")) == (AUTH_CODE, REDIRECT_URI):
+                pass
+            case "refresh_token" if self.refresh_token and body.get("refresh_token") == self.refresh_token:
+                pass
+            case "authorization_code":
+                return httpx.Response(
+                    400, json={"error": "invalid_grant", "error_description": "code_invalid_or_expired"}
+                )
+            case _:
+                return httpx.Response(
+                    400, json={"error": "invalid_grant", "error_description": "invalid_refresh_token"}
+                )
+        self.refresh_token = f"refresh-{len(self.token_grants)}"
+        return httpx.Response(
+            200,
+            json={
+                "access_token": API_KEY,
+                "token_type": "bearer",
+                "refresh_token": self.refresh_token,
+                "expires_in": 1800,
+                "scope": "BOOKING_READ BOOKING_WRITE EVENT_TYPE_READ",
+            },
+        )
 
     def write_or_fail(self, write: Callable[[], httpx.Response]) -> httpx.Response:
         if self.fail_next_write:

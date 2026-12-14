@@ -8,10 +8,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    cal_api_key: str
-    cal_event_type_id: int
     user_timezone: str = "America/Los_Angeles"
     cal_api_base_url: str = "https://api.cal.com/v2"
+    cal_oauth_authorize_url: str = "https://app.cal.com/auth/oauth2/authorize"
+    cal_oauth_client_id: str
+    cal_oauth_client_secret: str
+    cal_oauth_redirect_uri: str
     database_url: str
     slotty_model: str = "claude-opus-5-5"
     slotty_effort: Literal["low", "medium", "high", "xhigh", "max"] = "low"

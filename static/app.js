@@ -10,6 +10,10 @@ const form = document.querySelector("#composer");
 const input = document.querySelector("#input");
 const sendButton = document.querySelector("#send");
 const timezoneLabel = document.querySelector("#timezone");
+const connectError = document.querySelector("#connect-error");
+const pickError = document.querySelector("#pick-error");
+const eventTypeList = document.querySelector("#event-types");
+const signOutButton = document.querySelector("#sign-out");
 
 let conversationId = localStorage.getItem(STORAGE_KEY) ?? startConversation();
 let busy = false;
@@ -294,6 +298,8 @@ async function send(turn) {
       body: JSON.stringify({ conversation_id: conversationId, ...turn }),
       openWhenHidden: true,
       async onopen(response) {
+        if (response.status === 401) showSignIn("Your cal.com session ended. Sign in again.");
+        if (response.status === 409) showPicker();
         if (!response.ok) throw new Error(`Slotty returned ${response.status}`);
       },
       onmessage(message) {
@@ -357,6 +363,7 @@ async function send(turn) {
 
 async function loadHistory() {
   const response = await fetch(`/api/conversations/${conversationId}`);
+  if (response.status === 404) conversationId = startConversation();
   if (!response.ok) return;
   const history = await response.json();
   const zoneName = new Intl.DateTimeFormat("en-US", { timeZone: history.timezone, timeZoneName: "long" })
@@ -423,15 +430,94 @@ async function loadSuggestions() {
   );
 }
 
+function clearThread() {
+  for (const node of [...thread.children]) if (node !== empty) node.remove();
+  empty.hidden = false;
+}
+
 document.querySelector("#new-chat").addEventListener("click", () => {
   if (busy) return;
   conversationId = startConversation();
-  for (const node of [...thread.children]) if (node !== empty) node.remove();
-  empty.hidden = false;
+  clearThread();
   loadSuggestions();
   input.focus();
 });
 
-loadHistory();
-loadSuggestions();
-input.focus();
+function showSignIn(message) {
+  document.body.dataset.stage = "signed-out";
+  connectError.hidden = !message;
+  connectError.textContent = message ?? "";
+}
+
+function showPickError(message) {
+  pickError.hidden = !message;
+  pickError.textContent = message ?? "";
+}
+
+async function showPicker() {
+  document.body.dataset.stage = "pick";
+  showPickError();
+  const response = await fetch("/api/event-types");
+  if (response.status === 401) return showSignIn();
+  if (!response.ok) return showPickError(`Couldn't load your event types. Slotty returned ${response.status}.`);
+  const options = await response.json();
+  if (!options.length) showPickError("This cal.com account has no event types yet. Create one in cal.com, then reload.");
+  eventTypeList.replaceChildren(
+    ...options.map((option) => {
+      const control = button("event-type", "", () => pickEventType(option.id));
+      control.append(
+        element("span", "event-type-title", option.title),
+        element("span", "event-type-length", `${option.length_in_minutes} min`),
+      );
+      return control;
+    }),
+  );
+}
+
+async function pickEventType(eventTypeId) {
+  for (const control of eventTypeList.children) control.disabled = true;
+  showPickError();
+  const response = await fetch("/api/session/event-type", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event_type_id: eventTypeId }),
+  });
+  if (response.status === 401) return showSignIn();
+  const body = await response.json();
+  if (response.ok) {
+    enter(body);
+  } else {
+    showPickError(typeof body.detail === "string" ? body.detail : `Slotty returned ${response.status}.`);
+    for (const control of eventTypeList.children) control.disabled = false;
+  }
+}
+
+function enter(session) {
+  document.body.dataset.stage = "ready";
+  signOutButton.title = `Sign out of cal.com (new bookings use ${session.event_type_title})`;
+  clearThread();
+  loadHistory();
+  loadSuggestions();
+  input.focus();
+}
+
+signOutButton.addEventListener("click", async () => {
+  if (busy) return;
+  await fetch("/api/session", { method: "DELETE" });
+  conversationId = startConversation();
+  clearThread();
+  showSignIn();
+});
+
+async function boot() {
+  const connectErrorMessage = new URLSearchParams(location.search).get("connect_error");
+  if (connectErrorMessage) history.replaceState(null, "", "/");
+  const response = await fetch("/api/session");
+  if (response.status === 401) return showSignIn(connectErrorMessage ?? undefined);
+  if (!response.ok) return showSignIn(`Slotty returned ${response.status}.`);
+  const session = await response.json();
+  if (session.event_type_id === null) showPicker();
+  else enter(session);
+}
+
+boot();

@@ -7,7 +7,7 @@ import respx
 from slotty.calcom import CalApiError, CalClient
 from slotty.config import Settings
 from tests.conftest import NOW, TIMEZONE
-from tests.fake_cal import FakeCal
+from tests.fake_cal import API_KEY, FakeCal
 
 
 async def test_each_endpoint_sends_its_own_api_version(cal: CalClient, fake_cal: FakeCal) -> None:
@@ -70,7 +70,7 @@ async def test_slots_query_uses_utc_bounds_and_reschedule_uid(cal: CalClient, fa
 
 
 async def test_slots_accept_plain_string_items(settings: Settings) -> None:
-    cal = CalClient.from_settings(settings)
+    cal = CalClient(httpx.AsyncClient(base_url=settings.cal_api_base_url), API_KEY)
     with respx.mock() as router:
         router.get("https://cal.test/v2/slots").respond(
             json={"status": "success", "data": {"2026-12-16": ["2026-12-16T09:00:00.000-08:00"]}}
@@ -88,7 +88,7 @@ async def test_non_2xx_raises_with_the_api_message(cal: CalClient, fake_cal: Fak
 
 
 async def test_error_message_falls_back_to_body_text(settings: Settings) -> None:
-    cal = CalClient.from_settings(settings)
+    cal = CalClient(httpx.AsyncClient(base_url=settings.cal_api_base_url), API_KEY)
     with respx.mock() as router:
         router.get("https://cal.test/v2/bookings/missing").mock(return_value=httpx.Response(502, text="Bad gateway"))
         with pytest.raises(CalApiError, match="HTTP 502: Bad gateway"):

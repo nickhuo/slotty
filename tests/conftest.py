@@ -5,6 +5,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import asyncpg
+import httpx
 import pytest
 import respx
 
@@ -12,7 +13,7 @@ import slotty.chat
 from slotty.calcom import CalClient
 from slotty.config import Settings
 from slotty.db import ConversationRepository, PostgresSessionStore, create_pool
-from tests.fake_cal import BASE_URL, FakeCal, mount
+from tests.fake_cal import API_KEY, BASE_URL, CLIENT_ID, CLIENT_SECRET, REDIRECT_URI, FakeCal, mount
 from tests.scripted import Harness, ScriptedAgent
 
 TIMEZONE = ZoneInfo("America/Los_Angeles")
@@ -23,10 +24,11 @@ TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://slotty:slo
 @pytest.fixture
 def settings() -> Settings:
     return Settings(
-        cal_api_key="test-key",
-        cal_event_type_id=1001,
         user_timezone="America/Los_Angeles",
         cal_api_base_url=BASE_URL,
+        cal_oauth_client_id=CLIENT_ID,
+        cal_oauth_client_secret=CLIENT_SECRET,
+        cal_oauth_redirect_uri=REDIRECT_URI,
         database_url=TEST_DATABASE_URL,
         slotty_work_dir=f"/tmp/slotty-test-{uuid4().hex[:8]}",
     )
@@ -42,9 +44,8 @@ def fake_cal() -> Iterator[FakeCal]:
 
 @pytest.fixture
 async def cal(settings: Settings, fake_cal: FakeCal) -> AsyncIterator[CalClient]:
-    client = CalClient.from_settings(settings)
-    yield client
-    await client.http.aclose()
+    async with httpx.AsyncClient(base_url=settings.cal_api_base_url) as http:
+        yield CalClient(http, API_KEY)
 
 
 @pytest.fixture(scope="session")

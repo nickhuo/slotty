@@ -7,7 +7,6 @@ from pydantic import BaseModel, ConfigDict
 from pydantic.alias_generators import to_camel
 
 from slotty.clock import to_utc_iso
-from slotty.config import Settings
 
 BOOKINGS_LIST_VERSION = "2026-05-01"
 BOOKINGS_VERSION = "2026-02-25"
@@ -57,18 +56,9 @@ class CalApiError(Exception):
 
 
 class CalClient:
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, access_token: str) -> None:
         self.http = http
-
-    @classmethod
-    def from_settings(cls, settings: Settings) -> "CalClient":
-        return cls(
-            httpx.AsyncClient(
-                base_url=settings.cal_api_base_url,
-                headers={"Authorization": f"Bearer {settings.cal_api_key}"},
-                timeout=20,
-            )
-        )
+        self.access_token = access_token
 
     async def send(
         self,
@@ -79,7 +69,11 @@ class CalClient:
         json: dict[str, object] | None = None,
     ) -> httpx.Response:
         response = await self.http.request(
-            method, path, headers={"cal-api-version": api_version}, params=params, json=json
+            method,
+            path,
+            headers={"Authorization": f"Bearer {self.access_token}", "cal-api-version": api_version},
+            params=params,
+            json=json,
         )
         if response.is_success:
             return response
@@ -170,7 +164,9 @@ def error_message(response: httpx.Response) -> str:
     except ValueError:
         return response.text[:300] or response.reason_phrase
     error = body.get("error") if isinstance(body, dict) else None
-    if isinstance(error, dict) and error.get("message"):
+    if isinstance(body, dict) and body.get("error_description"):
+        return str(body["error_description"])
+    elif isinstance(error, dict) and error.get("message"):
         return str(error["message"])
     elif isinstance(body, dict) and body.get("message"):
         return str(body["message"])

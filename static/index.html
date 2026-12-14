@@ -11,18 +11,38 @@
     <link rel="stylesheet" href="/styles.css" />
     <script type="module" src="/app.js"></script>
   </head>
-  <body>
+  <body data-stage="loading">
     <header class="bar">
       <div class="bar-inner">
         <div class="title">
           <h1>Slotty</h1>
           <p id="timezone" class="subtitle">Your cal.com assistant</p>
         </div>
-        <button id="new-chat" class="icon-button" type="button" aria-label="New conversation" title="New conversation">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
-        </button>
+        <div class="bar-actions">
+          <button id="sign-out" class="icon-button" type="button" aria-label="Sign out of cal.com" title="Sign out of cal.com">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 8l-4 4 4 4M6 12h10" /></svg>
+          </button>
+          <button id="new-chat" class="icon-button" type="button" aria-label="New conversation" title="New conversation">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          </button>
+        </div>
       </div>
     </header>
+
+    <main class="connect">
+      <section class="card connect-card connect-sign-in">
+        <h2>Connect cal.com</h2>
+        <p>Slotty finds times, books, moves, and cancels meetings on your cal.com account. Nothing changes until you tap a confirm button.</p>
+        <p id="connect-error" class="connect-error" role="alert" hidden></p>
+        <a class="connect-button confirm" href="/api/oauth/start">Continue with cal.com</a>
+      </section>
+      <section class="card connect-card connect-pick">
+        <h2>Which meeting type?</h2>
+        <p>New bookings use this event type unless you ask for another length.</p>
+        <p id="pick-error" class="connect-error" role="alert" hidden></p>
+        <div id="event-types" class="event-types"></div>
+      </section>
+    </main>
 
     <main id="thread" class="thread" aria-live="polite">
       <section id="empty" class="empty">

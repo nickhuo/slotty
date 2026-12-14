@@ -71,7 +71,7 @@ class Harness:
     async def turn(self, **fields: Any) -> list[ChatEvent]:
         turn = ChatTurn.model_validate({"conversation_id": self.conversation_id} | fields)
         self.events = [
-            event async for event in run_turn(turn, self.repo, self.store, self.cal, self.settings, self.now)
+            event async for event in run_turn(turn, self.repo, self.store, self.cal, 1001, self.settings, self.now)
         ]
         self.latest |= {event.type: event for event in self.events}
         return self.events

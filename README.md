@@ -53,7 +53,17 @@ Run it against a cal.com account that has at least one past or upcoming booking 
 
 ## Setup
 
-Requirements: [uv](https://docs.astral.sh/uv/), Docker (for local Postgres), a cal.com account and API key, and an Anthropic API key.
+Requirements: [uv](https://docs.astral.sh/uv/), Docker (for local Postgres), a cal.com account, a cal.com OAuth client, and an Anthropic API key.
+
+### cal.com OAuth client
+
+Slotty signs users in with cal.com OAuth, so nobody pastes an API key.
+
+1. Create a client at [app.cal.com/settings/developer/oauth](https://app.cal.com/settings/developer/oauth) with the scopes `BOOKING_READ`, `BOOKING_WRITE`, and `EVENT_TYPE_READ`.
+2. Add a redirect URI for each place Slotty runs, for example `http://localhost:8000/api/oauth/callback` and `https://<your-app>.vercel.app/api/oauth/callback`. cal.com matches them exactly.
+3. Copy the client ID and secret into `CAL_OAUTH_CLIENT_ID` and `CAL_OAUTH_CLIENT_SECRET`, and set `CAL_OAUTH_REDIRECT_URI` to the URI for this deployment.
+
+A new client stays pending until a cal.com admin approves it. While it's pending, only the client's owner can sign in with it.
 
 ```bash
 uv sync
@@ -63,14 +73,15 @@ cp .env.example .env   # then fill in the values
 uv run uvicorn slotty.web:app --reload
 ```
 
-Open http://localhost:8000. Tables are created on startup.
+Open http://localhost:8000, tap **Continue with cal.com**, approve access, and pick the event type new bookings should use. Tables are created on startup.
 
 ### Environment variables
 
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `CAL_API_KEY` | yes | | cal.com API key (Settings → Developer → API keys) |
-| `CAL_EVENT_TYPE_ID` | yes | | Event type used when the request doesn't name one |
+| `CAL_OAUTH_CLIENT_ID` | yes | | cal.com OAuth client ID |
+| `CAL_OAUTH_CLIENT_SECRET` | yes | | cal.com OAuth client secret |
+| `CAL_OAUTH_REDIRECT_URI` | yes | | This deployment's `/api/oauth/callback` URL, registered on the OAuth client. An `https` URI also marks the session cookie `Secure` |
 | `USER_TIMEZONE` | no | `America/Los_Angeles` | IANA time zone that relative times are resolved in |
 | `ANTHROPIC_API_KEY` | yes | | Passed to the Agent SDK's Claude Code subprocess. Use a key created inside a Console workspace; a key that isn't scoped to a workspace gets HTTP 400 |
 | `DATABASE_URL` | yes | | Postgres connection string |
@@ -79,12 +90,13 @@ Open http://localhost:8000. Tables are created on startup.
 | `SLOTTY_MAX_TURNS` | no | `12` | Cap on agent steps per message |
 | `SLOTTY_WORK_DIR` | no | `/tmp/slotty` | Working directory for the agent subprocess (must be the same on every host) |
 | `CLAUDE_CONFIG_DIR` | no | | Set to `/tmp/claude` on hosts where only `/tmp` is writable, such as Vercel |
-| `CAL_API_BASE_URL` | no | `https://api.cal.com/v2` | |
+| `CAL_API_BASE_URL` | no | `https://api.cal.com/v2` | Also used for the OAuth token endpoint (`/auth/oauth2/token`) |
+| `CAL_OAUTH_AUTHORIZE_URL` | no | `https://app.cal.com/auth/oauth2/authorize` | |
 
 ### Deploy to Vercel
 
 1. `vercel link`, then add a Postgres database from the Vercel Marketplace (Neon). It sets `DATABASE_URL`.
-2. Add the other variables with `vercel env add`, including `CLAUDE_CONFIG_DIR=/tmp/claude`.
+2. Add the other variables with `vercel env add`, including `CLAUDE_CONFIG_DIR=/tmp/claude` and `CAL_OAUTH_REDIRECT_URI=https://<your-app>.vercel.app/api/oauth/callback`. Register that URI on the OAuth client.
 3. `vercel deploy --prod`.
 
 Vercel finds the app through `[tool.vercel] entrypoint = "slotty.web:app"` in `pyproject.toml`. `vercel.json` raises the function timeout to 120 seconds and keeps tests out of the bundle. `app.mount("/", StaticFiles(...))` is served from Vercel's CDN.
@@ -92,7 +104,7 @@ Vercel finds the app through `[tool.vercel] entrypoint = "slotty.web:app"` in `p
 ## Tests
 
 ```bash
-uv run pytest                      # 76 tests: scripted multi-turn flows, time handling, cal.com client, tools, confirm gate, session store
+uv run pytest                      # 97 tests: scripted multi-turn flows, time handling, cal.com client, tools, confirm gate, session store, OAuth sign-in
 uv run pytest -m conversation      # 17 conversations against the real model
 ```
 
@@ -124,15 +136,21 @@ The conversation tests run real Claude turns against the same fake cal.com, with
 
 **Streaming.** `POST /api/chat` streams Server-Sent Events: status ("Checking your open times…"), reply tokens, a `retract` when text turns out to be narration before a tool call, slot offers, booking choices, agendas, cards, outcomes, and Undo results. Everything shown is saved as conversation history, even if the browser disconnects mid-reply.
 
-**Preferences.** Stored as one JSON row per user in a `preferences` table (one user, since there is no login).
+**Sign-in.** `GET /api/oauth/start` sends the browser to cal.com's consent screen with a random `state`, which is also kept in a short-lived httpOnly cookie. `GET /api/oauth/callback` checks that the two match, exchanges the code for tokens (client secret stays on the server), stores them in a `connections` row, and sets an httpOnly `slotty_session` cookie holding that row's id. The browser never sees a cal.com token. Access tokens last 30 minutes: before one expires, the next request refreshes it while holding a row lock, so parallel requests don't spend the same refresh token twice. If cal.com rejects the refresh token, the session is deleted and the page shows the sign-in card again. After the first sign-in, the user picks the event type that new bookings default to; chat is refused (409) until they do.
+
+**Per-user data.** Conversations, chat history, suggestions, and preferences are keyed by the session. A conversation id from another session returns 404.
+
+**Preferences.** Stored as one JSON row per session in a `preferences` table.
 
 **UI.** One column with system fonts, Apple's semantic colors in light and dark mode, translucent bars, and 44-point touch targets. Motion is limited to short entrances and press feedback, and is reduced when the OS asks for reduced motion. Suggested prompts fill the empty state. The conversation id is kept in `localStorage`, and the "+" button starts a new conversation.
 
 ## Known limits
 
 - Only cal.com bookings are visible, not events from connected calendars.
-- There is no login: anyone who can reach the URL can act on the configured cal.com account. Put the deployment behind Vercel Deployment Protection or another gateway.
-- One user and one time zone, set by `USER_TIMEZONE`.
+- cal.com access and refresh tokens are stored in Postgres as plain text. Anyone with database access can act on the signed-in accounts until the tokens are revoked.
+- Signing in again creates a new session, with empty history and preferences. Sessions aren't merged by cal.com user.
+- The default event type is picked once, right after sign-in. Changing it means signing out and in again.
+- One time zone for everyone, set by `USER_TIMEZONE`; the cal.com account's own time zone isn't read.
 - Seated, recurring, and team event types aren't handled specially. Slotty cancels or moves one booking at a time.
 - New bookings use the attendee time zone the user states, or the host's time zone if none is given.
 - Each message starts a Claude Code subprocess (about 1–2 seconds of overhead), and the bundled binary makes the deployment about 300 MB.
@@ -148,4 +166,5 @@ Everything above was tested against the in-memory fake, not a live cal.com accou
 - That `bookingUidToReschedule` on `GET /slots` frees the meeting's own time for every event type.
 - That the reschedule response's `uid` is the one to reschedule again for Undo.
 - Attendee time zones from past bookings (used for the second time zone in Copy reply).
+- The OAuth flow: the authorize parameters, the token request and response shape, refresh-token rotation, and that the `cal-api-version` headers Slotty sends work with OAuth access tokens. These follow cal.com's [OAuth docs](https://cal.com/docs/api-reference/v2/oauth) and were tested only against the fake.
 - Conversation tests call the real model, so they cost tokens and may vary slightly between runs.
